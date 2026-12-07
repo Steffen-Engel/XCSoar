@@ -589,3 +589,11 @@ LineToTriangles(const BulkPixelPoint *points, unsigned num_points,
 
   return s - strip.data();
 }
+
+bool
+UseOpenGLLineLoopOutline(unsigned pen_width) noexcept
+{
+  /* OpenGL ES only requires 1px, and a wider line loop drew spurious
+     lines from the corner on Samsung devices (#1514). */
+  return pen_width <= 1u;
+}

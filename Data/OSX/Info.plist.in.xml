@@ -6,12 +6,14 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>English</string>
     <key>CFBundleExecutable</key>
-    <string>xcsoar</string>
+    <string>XCSoar</string>
     <key>CFBundleIdentifier</key>
     <string>OSX_BUNDLE_ID_PLACEHOLDER</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
+    <string>OSX_APP_LABEL_PLACEHOLDER</string>
+    <key>CFBundleDisplayName</key>
     <string>OSX_APP_LABEL_PLACEHOLDER</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
@@ -27,8 +29,8 @@
     <string>12.0.0</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.navigation</string>
-    <key>NSLocationWhenInUseUsageDescription</key>
-    <string>XCSoar uses your location for navigation and flight logging with GPS devices.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>XCSoar uses your location to provide onboard GPS navigation and to record your flight track.</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
   </dict>

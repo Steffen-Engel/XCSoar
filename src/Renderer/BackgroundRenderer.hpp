@@ -27,6 +27,9 @@ class BackgroundRenderer {
 #ifdef ENABLE_OPENGL
   /** force full terrain resolution regardless of user idle state */
   bool full_resolution = false;
+
+  /** Pinch in progress: do not resample the height grid. */
+  bool scale_in_flux = false;
 #endif
 
 public:
@@ -41,6 +44,10 @@ public:
    */
   void SetFullResolution() noexcept {
     full_resolution = true;
+  }
+
+  void SetScaleInFlux(bool on) noexcept {
+    scale_in_flux = on;
   }
 #endif
 
@@ -57,6 +64,20 @@ public:
                        const TerrainRendererSettings &settings,
                        const DerivedInfo &calculated) noexcept;
   void SetTerrain(const RasterTerrain *terrain) noexcept;
+
+  /**
+   * Returns true if contour lines are currently being rendered (not
+   * suppressed due to extreme zoom-out, and terrain renderer exists).
+   */
+  [[gnu::pure]]
+  bool AreContoursVisible() const noexcept;
+
+  /**
+   * Contour spacing (metres) of the last generated terrain image,
+   * or 0 if unavailable / contours off.
+   */
+  [[gnu::pure]]
+  unsigned GetContourSpacing() const noexcept;
 
 private:
   void SetShadingAngle(const WindowProjection& proj, Angle angle) noexcept;

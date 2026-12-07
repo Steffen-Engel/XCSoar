@@ -8,8 +8,8 @@
 #include "ui/event/KeyCode.hpp"
 #include "ui/canvas/Icon.hpp"
 #include "ui/canvas/Canvas.hpp"
-#include "ui/canvas/Features.hpp"
 #include "Screen/Layout.hpp"
+#include "Form/Button.hpp"
 #include "util/StaticString.hxx"
 #include "Asset.hpp"
 
@@ -230,12 +230,12 @@ TabDisplay::OnResize(PixelSize new_size) noexcept
 void
 TabDisplay::OnPaint(Canvas &canvas) noexcept
 {
-  if (HaveClipping())
-    canvas.Clear(look.dark_mode
-                 ? DarkColor(look.background_color)
-                 : COLOR_BLACK);
+  canvas.Clear(look.dark_mode
+               ? DarkColor(look.background_color)
+               : COLOR_BLACK);
 
   const bool is_focused = !HasCursorKeys() || HasFocus();
+
   for (unsigned i = 0; i < buttons.size(); i++) {
     const auto &button = *buttons[i];
 
@@ -379,6 +379,10 @@ TabDisplay::OnMouseDown(PixelPoint p) noexcept
 
   int i = GetButtonIndexAt(p);
   if (i >= 0) {
+#ifdef HAVE_VIBRATOR
+    PlayHapticFeedback(HapticFeedbackType::PRESS);
+#endif
+
     dragging = true;
     drag_off_button = false;
     down_index = i;

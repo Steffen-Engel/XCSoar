@@ -6,6 +6,7 @@
 #include "Assemble.hpp"
 #include "Protocol.hpp"
 #include "Import.hpp"
+#include "TrafficExtensions.hpp"
 #include "util/ByteOrder.hxx"
 #include "Math/Angle.hpp"
 #include "Geo/GeoPoint.hpp"
@@ -19,13 +20,14 @@
 #include <string>
 
 void
-SkyLinesTracking::Client::Open(Cares::Channel &cares, const char *server)
+SkyLinesTracking::Client::Open(Cares::Channel &cares, const char *server,
+                               unsigned port)
 {
-  BlockingCall(GetEventLoop(), [this, &cares, server](){
+  BlockingCall(GetEventLoop(), [this, &cares, server, port](){
     InternalClose();
 
     Cares::SimpleHandler &resolver_handler = *this;
-    resolver.emplace(resolver_handler, GetDefaultPort());
+    resolver.emplace(resolver_handler, port);
     resolver->Start(cares, server);
   });
 }
@@ -121,6 +123,19 @@ SkyLinesTracking::Client::SendTrafficRequest(bool followees, bool club,
 }
 
 void
+SkyLinesTracking::Client::SendTrafficRequest(bool followees, bool club,
+                                             bool near_,
+                                             ::GeoPoint location,
+                                             int altitude,
+                                             uint32_t cookie)
+{
+  assert(key != 0);
+
+  SendPacket(MakeLocatedTrafficRequest(key, followees, club, near_,
+                                      location, altitude, cookie));
+}
+
+void
 SkyLinesTracking::Client::SendUserNameRequest(uint32_t user_id)
 {
   assert(key != 0);
@@ -142,11 +157,18 @@ SkyLinesTracking::Client::OnTrafficReceived(const TrafficResponsePacket &packet,
   if (length != sizeof(packet) + n * sizeof(list.front()))
     return;
 
-  for (const auto &traffic : list)
+  for (const auto &traffic : list) {
+    const auto ext = TrafficExtensions::FromWire(traffic.reserved,
+                                                 traffic.reserved2);
     handler->OnTraffic(FromBE32(traffic.pilot_id),
                        FromBE32(traffic.time),
                        ImportGeoPoint(traffic.location),
-                       (int16_t)FromBE16(traffic.altitude));
+                       (int16_t)FromBE16(traffic.altitude),
+                       ext.altitude_valid,
+                       traffic_source,
+                       ext.track_deg, ext.track_valid,
+                       ext.flarm_id, ext.aircraft_type);
+  }
 }
 
 inline void
@@ -179,7 +201,8 @@ SkyLinesTracking::Client::OnWaveReceived(const WaveResponsePacket &packet,
 
   for (const auto &wave : waves)
     handler->OnWave(FromBE32(wave.time),
-                    ImportGeoPoint(wave.a), ImportGeoPoint(wave.b));
+                    ImportGeoPoint(wave.a), ImportGeoPoint(wave.b),
+                    traffic_source);
 }
 
 inline void
@@ -200,7 +223,8 @@ SkyLinesTracking::Client::OnThermalReceived(const ThermalResponsePacket &packet,
                                  FromBE16(thermal.bottom_altitude)),
                        AGeoPoint(ImportGeoPoint(thermal.top_location),
                                  FromBE16(thermal.top_altitude)),
-                       FromBE16(thermal.lift) / 256.);
+                       FromBE16(thermal.lift) / 256.,
+                       traffic_source);
 }
 
 inline void
@@ -237,7 +261,7 @@ SkyLinesTracking::Client::OnDatagramReceived(void *data, size_t length)
 
   case ACK:
     if (length >= sizeof(ack))
-      handler->OnAck(FromBE16(ack.id));
+      handler->OnAck(FromBE16(ack.id), FromBE32(ack.flags));
     break;
 
   case TRAFFIC_RESPONSE:
@@ -272,6 +296,18 @@ SkyLinesTracking::Client::OnSocketReady(unsigned) noexcept
   // TODO check for errors?
 }
 
+/**
+ * Does this host have a route to the address?  connect() on a UDP
+ * socket sends nothing, it only fails if there is no route.
+ */
+static bool
+IsReachable(SocketAddress address) noexcept
+{
+  UniqueSocketDescriptor socket;
+  return socket.Create(address.GetFamily(), SOCK_DGRAM, 0) &&
+    socket.Connect(address);
+}
+
 void
 SkyLinesTracking::Client::OnResolverSuccess(std::forward_list<AllocatedSocketAddress> addresses) noexcept
 {
@@ -286,7 +322,18 @@ SkyLinesTracking::Client::OnResolverSuccess(std::forward_list<AllocatedSocketAdd
     return;
   }
 
-  Open(addresses.front());
+  /* the DNS often returns the IPv6 address first; on a network without
+     IPv6 (many mobile networks) every packet sent there would be lost
+     silently, so pick the first address this host can reach */
+  for (const auto &address : addresses) {
+    if (IsReachable(address)) {
+      Open(address);
+      return;
+    }
+  }
+
+  if (handler != nullptr)
+    handler->OnSkyLinesError(std::make_exception_ptr(std::runtime_error("No reachable address")));
 }
 
 void

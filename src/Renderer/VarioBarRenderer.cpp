@@ -62,11 +62,13 @@ VarioBarRenderer::Draw(Canvas &canvas, const PixelRect &rc,
   int clipping_arrow_av_offset = Layout::Scale(4);
 //  int clipping_arrow_mc_offset = Layout::Scale(4);
 
-  auto vario_gross = basic.brutto_vario;
+  auto vario_gross = basic.FilteredBruttoVario();
 
   FormatUserVerticalSpeed(vario_gross, Value, false, true);
   canvas.Select(*look.font);
   const PixelSize text_size = canvas.CalcTextSize(Value);
+  /* One padding is the box. The second matches the map-label gap. */
+  const int label_pad = int(Layout::GetTextPadding()) * 2;
 
   auto vario_avg = calculated.average;
 
@@ -81,7 +83,7 @@ VarioBarRenderer::Draw(Canvas &canvas, const PixelRect &rc,
   Offset = Layout::Scale(Offset);
   if (vario_gross <= 0) {
     VarioBar[1].y = Layout::Scale(9);
-    dy_variobar = text_size.height + 2;
+    dy_variobar = int(text_size.height) + label_pad;
   } else {
     VarioBar[1].y = -Layout::Scale(9);
     clipping_arrow[1].y = -clipping_arrow[1].y;
@@ -89,7 +91,7 @@ VarioBarRenderer::Draw(Canvas &canvas, const PixelRect &rc,
     clipping_arrow[4].y = -clipping_arrow[4].y;
     clipping_arrow[5].y = -clipping_arrow[5].y;
     clipping_arrow_offset = -clipping_arrow_offset;
-    dy_variobar = -1;
+    dy_variobar = -label_pad;
   }
 
   // cut vario_avg at +- 5 meters/s
@@ -103,14 +105,14 @@ VarioBarRenderer::Draw(Canvas &canvas, const PixelRect &rc,
   OffsetAvg = Layout::Scale(OffsetAvg);
   if (vario_avg <= 0) {
     VarioBarAvg[1].y = Layout::Scale(9);
-    dy_variobar_av = text_size.height + 2;
+    dy_variobar_av = int(text_size.height) + label_pad;
   } else {
     VarioBarAvg[1].y = -Layout::Scale(9);
     clipping_arrow_av[1].y = -clipping_arrow_av[1].y;
     clipping_arrow_av[2].y = -clipping_arrow_av[2].y;
     clipping_arrow_av[3].y = -clipping_arrow_av[3].y;
     clipping_arrow_av_offset = -clipping_arrow_av_offset;
-    dy_variobar_av = -1;
+    dy_variobar_av = -label_pad;
   }
 
 
@@ -119,9 +121,11 @@ VarioBarRenderer::Draw(Canvas &canvas, const PixelRect &rc,
   if (mc_val > 5)
     mc_val = 5;
   if (mc_val <= 0) {
-    dy_variobar_mc = text_size.height + 2;
+    /* The arrow points up. Its tip is 11 units above the baseline. */
+    dy_variobar_mc = int(text_size.height) + label_pad
+      + Layout::Scale(11);
   }else{
-    dy_variobar_mc = -1;
+    dy_variobar_mc = -label_pad;
   }
 
   int OffsetMC = int(mc_val / size_divisor);
@@ -129,7 +133,7 @@ VarioBarRenderer::Draw(Canvas &canvas, const PixelRect &rc,
 
   for (unsigned i = 0; i < 6; i++) {
     VarioBar[i].y += y0 + dy_variobar;
-    VarioBar[i].x = rc.right - Layout::Scale(VarioBar[i].x);
+    VarioBar[i].x = Layout::Scale(VarioBar[i].x) + rc.left;
   }
 
   VarioBar[0].y -= Offset;
@@ -138,7 +142,7 @@ VarioBarRenderer::Draw(Canvas &canvas, const PixelRect &rc,
 
   for (unsigned i = 0; i < 4; i++) {
     VarioBarAvg[i].y += y0 + dy_variobar_av;
-    VarioBarAvg[i].x = rc.right-Layout::Scale(VarioBarAvg[i].x);
+    VarioBarAvg[i].x = Layout::Scale(VarioBarAvg[i].x) + rc.left;
   }
 
   VarioBarAvg[0].y -= OffsetAvg;
@@ -148,21 +152,21 @@ VarioBarRenderer::Draw(Canvas &canvas, const PixelRect &rc,
   for (unsigned i = 0; i < 6; i++) {
     mc_arrow[i].y = Layout::Scale(mc_arrow[i].y) + y0
       - OffsetMC + dy_variobar_mc;
-    mc_arrow[i].x = rc.right - Layout::Scale(mc_arrow[i].x);
+    mc_arrow[i].x = Layout::Scale(mc_arrow[i].x) + rc.left;
   }
 
   // prepare clipping arrow
   for (unsigned i = 0; i < 6; i++) {
     clipping_arrow[i].y = Layout::Scale(clipping_arrow[i].y) + y0 - Offset
       + clipping_arrow_offset + dy_variobar;
-    clipping_arrow[i].x = rc.right - Layout::Scale(clipping_arrow[i].x);
+    clipping_arrow[i].x = Layout::Scale(clipping_arrow[i].x) + rc.left;
   }
 
   // prepare clipping avg
   for (unsigned i = 0; i < 4; i++) {
     clipping_arrow_av[i].y = Layout::Scale(clipping_arrow_av[i].y) + y0 - OffsetAvg
       + clipping_arrow_av_offset + dy_variobar_av;
-    clipping_arrow_av[i].x = rc.right-Layout::Scale(clipping_arrow_av[i].x);
+    clipping_arrow_av[i].x = Layout::Scale(clipping_arrow_av[i].x) + rc.left;
   }
 
   // draw actual vario bar
@@ -210,7 +214,7 @@ VarioBarRenderer::Draw(Canvas &canvas, const PixelRect &rc,
 
   if (text_size.width < Layout::Scale(18u)) {
     style.align = TextInBoxMode::Alignment::RIGHT;
-    TextInBox(canvas, Value, {rc.right, y0}, style, rc);
+    TextInBox(canvas, Value, {rc.left + Layout::Scale(18), y0}, style, rc);
   } else
-    TextInBox(canvas, Value, {rc.right - Layout::Scale(18), y0}, style, rc);
+    TextInBox(canvas, Value, {rc.left, y0}, style, rc);
 }

@@ -5,14 +5,17 @@
 
 #include "event/PipeEvent.hxx"
 #include "InputTransform.hpp"
+#include "ui/event/poll/linux/KeyboardState.hpp"
 #include "ui/dim/Size.hpp"
 #include "ui/dim/Point.hpp"
 #include "DisplayOrientation.hpp"
 
 #include <cassert>
+#include <map>
 
 struct libinput;
 struct libinput_event;
+struct libinput_device;
 struct libinput_interface;
 
 class UdevContext;
@@ -44,6 +47,15 @@ class LibInputHandler final {
    * The number of pointer input devices, touch screens ans keyboards.
    */
   unsigned n_pointers = 0, n_touch_screens = 0, n_keyboards = 0;
+
+  /**
+   * Set when open_restricted fails.  Cleared after a suspend/resume
+   * re-scan so a failed hotplug is not ignored for the rest of the
+   * session.
+   */
+  bool need_rescan = false;
+  KeyboardState keyboard;
+  std::map<libinput_device *, KeyboardState> keyboard_states;
 
 public:
   explicit LibInputHandler(EventQueue &_queue) noexcept;
@@ -119,6 +131,8 @@ private:
   void CloseDevice(int fd) noexcept;
 
   void HandleEvent(struct libinput_event *li_event) noexcept;
+  void DrainEvents() noexcept;
+  void RescanDevices() noexcept;
   void HandlePendingEvents() noexcept;
 
   void OnSocketReady(unsigned events) noexcept;

@@ -5,13 +5,16 @@
 #include "IGCHeader.hpp"
 #include "IGCFix.hpp"
 #include "IGCExtensions.hpp"
+#include "Geo/Geoid.hpp"
 #include "IGCDeclaration.hpp"
 #include "time/BrokenDate.hpp"
 #include "time/BrokenTime.hpp"
+#include "time/Stamp.hpp"
 #include "util/CharUtil.hxx"
 #include "util/StringAPI.hxx"
 #include "util/StringCompare.hxx"
 
+#include <algorithm>
 #include <stdlib.h>
 
 using std::string_view_literals::operator""sv;
@@ -158,6 +161,15 @@ IGCParseExtensions(const char *buffer, IGCExtensions &extensions)
   return true;
 }
 
+unsigned
+IGCRecordLength(const IGCExtensions &extensions, unsigned fixed) noexcept
+{
+  unsigned length = fixed;
+  for (const auto &x : extensions)
+    length = std::max(length, unsigned(x.finish));
+  return length;
+}
+
 /**
  * Parse an unsigned integer from the given string range
  * (null-termination is not necessary).
@@ -232,11 +244,16 @@ IGCParseFix(const char *buffer, const IGCExtensions &extensions, IGCFix &fix)
   else
     return false;
 
-  fix.gps_altitude = gps_altitude;
-  fix.pressure_altitude = pressure_altitude;
-
   if (!IGCParseLocation(buffer + 7, fix.location))
     return false;
+
+  // B-records report WGS 84 ellipsoid altitude, convert to AMSL
+  fix.gps_ellipsoid_altitude = gps_altitude;
+  fix.gps_ellipsoid_altitude_available = true;
+  double geoid_separation = EGM96::LookupSeparation(fix.location);
+  fix.gps_altitude = gps_altitude - static_cast<int>(geoid_separation);
+
+  fix.pressure_altitude = pressure_altitude;
 
   fix.time = time;
 
@@ -322,6 +339,29 @@ IGCParseTime(const char *buffer, BrokenTime &time)
 
   time = BrokenTime(hour, minute, second);
   return time.IsPlausible();
+}
+
+void
+IGCScanBRecord(IGCRecordingSpan &span, const char *line) noexcept
+{
+  if (line == nullptr || *line != 'B')
+    return;
+
+  ++span.fix_lines;
+
+  /* same accept rule as IgcReplay::Update: a parsed GPS-valid fix
+     with a plausible time. Extensions do not affect that decision. */
+  IGCExtensions extensions;
+  extensions.clear();
+  IGCFix fix;
+  if (!IGCParseFix(line, extensions, fix) || !fix.gps_valid ||
+      !fix.time.IsPlausible())
+    return;
+
+  const TimeStamp time_stamp{fix.time.DurationSinceMidnight()};
+  if (!span.start_time.IsDefined())
+    span.start_time = time_stamp;
+  span.end_time = time_stamp;
 }
 
 static bool

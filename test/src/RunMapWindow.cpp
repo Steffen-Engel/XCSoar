@@ -8,18 +8,20 @@
 #define ENABLE_CLOSE_BUTTON
 #define ENABLE_LOOK
 #include "Airspace/AirspaceGlue.hpp"
-#include "Airspace/Patterns.hpp"
 #include "Blackboard/DeviceBlackboard.hpp"
 #include "Engine/Airspace/Airspaces.hpp"
 #include "Engine/Waypoint/Waypoints.hpp"
+#include "LocalPath.hpp"
 #include "LogFile.hpp"
 #include "Main.hpp"
+#include "system/FileUtil.hpp"
 #include "MapWindow/MapWindow.hpp"
 #include "Operation/ConsoleOperationEnvironment.hpp"
 #include "Profile/ComputerProfile.hpp"
 #include "Profile/Current.hpp"
 #include "Profile/Keys.hpp"
 #include "Profile/MapProfile.hpp"
+#include "Repository/FileType.hpp"
 #include "Terrain/Loader.hpp"
 #include "Terrain/RasterTerrain.hpp"
 #include "Topography/TopographyGlue.hpp"
@@ -106,11 +108,10 @@ LoadFiles(PlacesOfInterestSettings &poi_settings,
   terrain = RasterTerrain::OpenTerrain(nullptr, operation).release();
 
   WaypointGlue::LoadWaypoints(way_points, terrain, operation);
-  WaypointGlue::SetHome(way_points, terrain, poi_settings, team_code_settings,
-                        NULL, false);
+  WaypointGlue::SetHome(way_points, poi_settings, team_code_settings, false);
 
   const auto paths = Profile::GetMultiplePaths(ProfileKeys::AirspaceFileList,
-                                               AIRSPACE_FILE_PATTERNS);
+                                               GetFileTypePatterns(FileType::AIRSPACE));
   for (auto it = paths.begin(); it < paths.end(); it++) {
     ParseAirspaceFile(airspace_database, *it, operation);
   }
@@ -137,6 +138,14 @@ GenerateBlackboard(MapWindow &map, const ComputerSettings &settings_computer,
     nmea_info.location.longitude = Angle::Degrees(7.7);
   }
 
+  /* Home can sit outside the loaded map.  The paint then stays
+     the white clear and draws no terrain. */
+  if (terrain != nullptr) {
+    const RasterTerrain::Lease map{*terrain};
+    if (map->IsDefined() && !map->IsInside(nmea_info.location))
+      nmea_info.location = map->GetMapCenter();
+  }
+
   nmea_info.location_available.Update(nmea_info.clock);
   nmea_info.track = Angle::Degrees(90);
   nmea_info.track_available.Update(nmea_info.clock);
@@ -160,6 +169,15 @@ GenerateBlackboard(MapWindow &map, const ComputerSettings &settings_computer,
 void
 Main(TestMainWindow &main_window)
 {
+  /* The harness looks in profiles/.  An unmigrated data dir still
+     has default.prf at the root, which is the file the app uses. */
+  if (Profile::GetPath() != nullptr &&
+      !File::Exists(Profile::GetPath())) {
+    const auto legacy = LocalPath("default.prf");
+    if (File::Exists(legacy))
+      Profile::LoadFile(legacy);
+  }
+
   ComputerSettings settings_computer;
   settings_computer.SetDefaults();
   Profile::Load(Profile::map, settings_computer);

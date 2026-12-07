@@ -8,6 +8,7 @@
 #include "Formatter/UserUnits.hpp"
 #include "Formatter/TimeFormatter.hpp"
 #include "Interface.hpp"
+#include "Language/Language.hpp"
 #include "UIGlobals.hpp"
 #include "Look/Look.hpp"
 #include "Renderer/ClimbPercentRenderer.hpp"
@@ -27,13 +28,13 @@ SetVSpeed(InfoBoxData &data, double value) noexcept
 void
 UpdateInfoBoxVario(InfoBoxData &data) noexcept
 {
-  SetVSpeed(data, CommonInterface::Basic().brutto_vario);
+  SetVSpeed(data, CommonInterface::Basic().FilteredBruttoVario());
 }
 
 void
 UpdateInfoBoxVarioNetto(InfoBoxData &data) noexcept
 {
-  SetVSpeed(data, CommonInterface::Basic().netto_vario);
+  SetVSpeed(data, CommonInterface::Basic().FilteredNettoVario());
 }
 
 void
@@ -57,6 +58,12 @@ UpdateInfoBoxThermalLastAvg(InfoBoxData &data) noexcept
   }
 
   SetVSpeed(data, thermal.lift_rate);
+
+  const auto seconds =
+    std::chrono::duration_cast<std::chrono::seconds>(thermal.duration);
+  StaticString<16> duration_buffer;
+  duration_buffer.Format("%u s", static_cast<unsigned>(seconds.count()));
+  data.SetComment(duration_buffer);
 }
 
 void
@@ -82,6 +89,7 @@ UpdateInfoBoxThermalLastTime(InfoBoxData &data) noexcept
   }
 
   data.SetValueFromTimeTwoLines(thermal.duration);
+  data.SetCommentFromVerticalSpeed(thermal.lift_rate);
 }
 
 void
@@ -107,9 +115,17 @@ UpdateInfoBoxThermalAvg(InfoBoxData &data) noexcept
 
   SetVSpeed(data, thermal.lift_rate);
 
-  // Set Color (red/black)
-  data.SetValueColor(thermal.lift_rate * 1.5 <
-      CommonInterface::Calculated().common_stats.current_risk_mc ? 1 : 0);
+  /* Red below two thirds of the MacCready setting. Orange once this
+     climb is no longer better than that setting. Set every time:
+     UpdateContent() keeps the previous colour. */
+  const double risk_mc =
+    CommonInterface::Calculated().common_stats.current_risk_mc;
+  unsigned color = 0;
+  if (thermal.lift_rate * 1.5 < risk_mc)
+    color = 1;
+  else if (thermal.lift_rate <= risk_mc)
+    color = InfoBoxData::COLOR_ORANGE;
+  data.SetValueColor(color);
 }
 
 void
@@ -179,13 +195,25 @@ UpdateInfoBoxVarioDistance(InfoBoxData &data) noexcept
 void
 UpdateInfoBoxNextLegEqThermal(InfoBoxData &data) noexcept
 {
-  const auto next_leg_eq_thermal = CommonInterface::Calculated().next_leg_eq_thermal;
+  const auto &calculated = CommonInterface::Calculated();
+  const auto next_leg_eq_thermal = calculated.next_leg_eq_thermal;
   if (next_leg_eq_thermal < 0) {
     data.SetInvalid();
+
+    if (!calculated.wind_available)
+      data.SetComment(_("no wind"));
+
     return;
   }
 
   SetVSpeed(data, next_leg_eq_thermal);
+
+  const auto next_leg_eq_thermal_inverse =
+    calculated.next_leg_eq_thermal_inverse;
+  if (next_leg_eq_thermal_inverse >= 0)
+    data.SetCommentFromVerticalSpeed(next_leg_eq_thermal_inverse, false);
+  else
+    data.SetCommentInvalid();
 }
 
 void

@@ -16,8 +16,8 @@
 #include "Dialogs.hpp"
 #include "Legacy.hpp"
 #include "LocalPath.hpp"
-#include "Compatibility/path.h"
 #include "system/Path.hpp"
+#include "Repository/FileType.hpp"
 #include "Airspace.hpp"
 #include "Task.hpp"
 #include "Settings.hpp"
@@ -27,6 +27,7 @@
 #include "Tracking.hpp"
 #endif
 #include "Replay.hpp"
+#include "Key.hpp"
 #include "InputEvent.hpp"
 
 lua_State *
@@ -54,11 +55,13 @@ Lua::NewFullState()
   InitTracking(L);
 #endif
   InitReplay(L);
+  InitKey(L);
   InitInputEvent(L);
 
   {
+    const auto lua_dir = GetFileTypeDefaultDir(FileType::LUA);
     SetPackagePath(L,
-                   LocalPath("lua" DIR_SEPARATOR_S "?.lua").c_str());
+                   LocalPath(AllocatedPath::Build(lua_dir, "?.lua")).c_str());
   }
 
   return L;
