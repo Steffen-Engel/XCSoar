@@ -20,16 +20,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0.2'
-          bundler-cache: true
+          ruby-version: '4.0.10'
 
       - name: Install Fastlane
-        run: gem install fastlane
+        run: gem install fastlane -v "$(tr -d '[:space:]' < .fastlane-version)" --no-document
 
       - name: Create Play Store key
         run: |

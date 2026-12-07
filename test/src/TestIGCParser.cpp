@@ -58,6 +58,21 @@ TestExtensions()
   ok1(extensions[3].start == 47);
   ok1(extensions[3].finish == 49);
   ok1(strcmp(extensions[3].code, "TRT") == 0);
+  ok1(IGCRecordLength(extensions, 35) == 49);
+
+  /* an LXNAV S100 declaration: every B record it writes is 79
+     characters, the finish byte of the last extension */
+  ok1(IGCParseExtensions("I113638FXA3941ENL4246TAS4751GSP5254TRT5559VAT"
+                         "6063OAT6468NET6972ACZ7376AOR7779AOP", extensions));
+  ok1(IGCRecordLength(extensions, 35) == 79);
+
+  /* a "J" record has the same layout; its K records are 15 here */
+  ok1(IGCParseExtensions("I020810WDI1115WVE", extensions));
+  ok1(IGCRecordLength(extensions, 7) == 15);
+
+  /* without extensions the fixed part is the length */
+  ok1(IGCParseExtensions("I00", extensions));
+  ok1(IGCRecordLength(extensions, 35) == 35);
 }
 
 static void
@@ -139,19 +154,25 @@ TestFix()
   ok1(!IGCParseFix("B1122385163117N00742367EA0049000487", extensions, fix));
   ok1(!IGCParseFix("B1122385103117N00762367EA0049000487", extensions, fix));
 
+  /* FakeGeoidNonZero returns 30 m; B GNSS is ellipsoid, AMSL is GNSS-30 */
+
   ok1(IGCParseFix("B1122385103117N00742367EA0049000487", extensions, fix));
   ok1(fix.time == BrokenTime(11, 22, 38));
   ok1(equals(fix.location, 51.05195, 7.70611667));
   ok1(fix.gps_valid);
   ok1(fix.pressure_altitude == 490);
-  ok1(fix.gps_altitude == 487);
+  ok1(fix.gps_ellipsoid_altitude_available);
+  ok1(fix.gps_ellipsoid_altitude == 487);
+  ok1(fix.gps_altitude == 457);
 
   ok1(IGCParseFix("B1122385103117N00742367EV0049000487", extensions, fix));
   ok1(fix.time == BrokenTime(11, 22, 38));
   ok1(equals(fix.location, 51.05195, 7.70611667));
   ok1(!fix.gps_valid);
   ok1(fix.pressure_altitude == 490);
-  ok1(fix.gps_altitude == 487);
+  ok1(fix.gps_ellipsoid_altitude_available);
+  ok1(fix.gps_ellipsoid_altitude == 487);
+  ok1(fix.gps_altitude == 457);
 
   ok1(!IGCParseFix("B1122385103117N00742367EX0049000487", extensions, fix));
 
@@ -160,7 +181,9 @@ TestFix()
   ok1(fix.time == BrokenTime(11, 22, 43));
   ok1(fix.gps_valid);
   ok1(fix.pressure_altitude == 490);
-  ok1(fix.gps_altitude == 0);
+  ok1(fix.gps_ellipsoid_altitude_available);
+  ok1(fix.gps_ellipsoid_altitude == 0);
+  ok1(fix.gps_altitude == -30);
 
   ok1(IGCParseFix("B1122535103117S00742367WA104900000700000",
                   extensions, fix));
@@ -168,7 +191,9 @@ TestFix()
   ok1(fix.gps_valid);
   ok1(equals(fix.location, -51.05195, -7.70611667));
   ok1(fix.pressure_altitude == 10490);
-  ok1(fix.gps_altitude == 7);
+  ok1(fix.gps_ellipsoid_altitude_available);
+  ok1(fix.gps_ellipsoid_altitude == 7);
+  ok1(fix.gps_altitude == -23);
 }
 
 static void
@@ -192,6 +217,55 @@ TestFixTime()
 
   ok1(IGCParseTime("0123375103117N00742367EV0049000487", time));
   ok1(time == BrokenTime(01, 23, 37));
+}
+
+static void
+TestScanBRecord()
+{
+  IGCRecordingSpan span;
+  const TimeStamp first{std::chrono::seconds{11 * 3600 + 22 * 60 + 38}};
+  const TimeStamp second{std::chrono::seconds{11 * 3600 + 23 * 60}};
+
+  IGCScanBRecord(span, "HFDTE010203");
+  ok1(span.fix_lines == 0);
+  ok1(!span.start_time.IsDefined());
+  ok1(!span.end_time.IsDefined());
+
+  /* a B line counts even when it has no plausible time */
+  IGCScanBRecord(span, "B");
+  ok1(span.fix_lines == 1);
+  ok1(!span.start_time.IsDefined());
+
+  IGCScanBRecord(span, "B240000");
+  ok1(span.fix_lines == 2);
+  ok1(!span.start_time.IsDefined());
+
+  IGCScanBRecord(span, "b1122385103117N00742367EA004900048700000");
+  ok1(span.fix_lines == 2);
+
+  IGCScanBRecord(span, "B1122385103117N00742367EA004900048700000");
+  ok1(span.fix_lines == 3);
+  ok1(span.start_time == first);
+  ok1(span.end_time == first);
+
+  IGCScanBRecord(span, "B1123005103117N00742367EA004900048700000");
+  ok1(span.fix_lines == 4);
+  ok1(span.start_time == first);
+  ok1(span.end_time == second);
+
+  /* an implausible time still counts, and does not move the span */
+  IGCScanBRecord(span, "B235960");
+  ok1(span.fix_lines == 5);
+  ok1(span.end_time == second);
+
+  /* a validity of V, or a location the reader rejects, still counts */
+  IGCScanBRecord(span, "B1124005103117N00742367EV004900048700000");
+  ok1(span.fix_lines == 6);
+  ok1(span.end_time == second);
+
+  IGCScanBRecord(span, "B1125005103117X00742367EA004900048700000");
+  ok1(span.fix_lines == 7);
+  ok1(span.end_time == second);
 }
 
 static void
@@ -251,7 +325,7 @@ TestDeclarationTurnpoint()
 
 int main()
 {
-  plan_tests(148);
+  plan_tests(148 + 8 + 7 + 20);
 
   TestHeader();
   TestDate();
@@ -259,6 +333,7 @@ int main()
   TestExtensions();
   TestFix();
   TestFixTime();
+  TestScanBRecord();
   TestDeclarationHeader();
   TestDeclarationTurnpoint();
 

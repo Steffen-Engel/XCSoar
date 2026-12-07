@@ -3,9 +3,11 @@
 
 #pragma once
 
-#include "RadioFrequency.hpp"
+#include "Radio/RadioFrequency.hpp"
+
+#include <string>
+
 class FlarmId;
-struct FlarmNetRecord;
 struct MessagingRecord;
 
 enum class ResolvedSource : unsigned char {
@@ -17,16 +19,15 @@ enum class ResolvedSource : unsigned char {
 
 /**
  * Resolved human-readable FLARM fields plus metadata about their origin.
- * NOTE: returned pointers reference thread-local buffers owned by the resolver
- * call. They remain valid only until the next ResolveInfo() invocation on the
- * same thread and must not be cached or shared across threads.
+ * All string fields are owned copies that remain valid for the lifetime
+ * of this object.
  */
 struct ResolvedInfo {
-  const char *pilot = nullptr;
-  const char *plane_type = nullptr;
-  const char *registration = nullptr;
-  const char *callsign = nullptr;
-  const char *airfield = nullptr;  // FLARMnet-only
+  std::string pilot;
+  std::string plane_type;
+  std::string registration;
+  std::string callsign;
+  std::string airfield;  // FLARMnet-only
   RadioFrequency frequency = RadioFrequency::Null();
   ResolvedSource source = ResolvedSource::NONE;
 
@@ -34,25 +35,15 @@ struct ResolvedInfo {
    * Checks if any resolved information fields are available.
    */
   bool IsEmpty() const noexcept {
-    return pilot == nullptr &&
-           plane_type == nullptr &&
-           registration == nullptr &&
-           callsign == nullptr &&
-           airfield == nullptr;
+    return pilot.empty() &&
+           plane_type.empty() &&
+           registration.empty() &&
+           callsign.empty() &&
+           airfield.empty();
   }
 };
 
 namespace FlarmDetails {
-
-/**
- * Looks up the FLARM id in the FLARMNet Database
- * and returns the FLARMNet Record
- * @param id FLARM id
- * @return The corresponding FLARMNet Record if found, otherwise NULL
- */
-[[gnu::pure]]
-const FlarmNetRecord *
-LookupRecord(FlarmId id) noexcept;
 
 /**
  * Looks up the FLARM id in the FLARM details array
@@ -63,16 +54,6 @@ LookupRecord(FlarmId id) noexcept;
 [[gnu::pure]]
 const char *
 LookupCallsign(FlarmId id) noexcept;
-
-/**
- * Looks up the callsign in the FLARM details array
- * and the FLARMnet file and returns the FLARM id
- * @param cn Callsign
- * @return The corresponding FLARM id if found, otherwise 0
- */
-[[gnu::pure]]
-FlarmId
-LookupId(const char *cn) noexcept;
 
 /**
  * Adds a FLARM details couple (callsign + FLARM id)
@@ -101,7 +82,7 @@ FindIdsByCallSign(const char *cn, FlarmId array[], unsigned size) noexcept;
  */
 [[gnu::pure]]
 ResolvedInfo
-ResolveInfo(FlarmId id) noexcept;
+ResolveInfo(FlarmId id);
 
 /**
  * Retrieves the localized string corresponding to the resolved source enum.

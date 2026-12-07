@@ -17,6 +17,12 @@ CreateBindUDP(SocketAddress address)
   if (!s.Create(address.GetFamily(), SOCK_DGRAM, 0))
     throw MakeSocketError("Failed to create socket");
 
+  /* Linux dual-stack: receive IPv4 and IPv6 on one socket. */
+#ifndef _WIN32
+  if (address.GetFamily() == AF_INET6)
+    s.SetV6Only(false);
+#endif
+
   if (!s.Bind(address))
     throw MakeSocketError("Failed to connect socket");
 
@@ -43,7 +49,7 @@ Server::SendBuffer(SocketAddress address,
                    std::span<const std::byte> buffer) noexcept
 {
   try {
-    ssize_t nbytes = socket.GetSocket().WriteNoWait(buffer);
+    ssize_t nbytes = socket.GetSocket().WriteNoWait(buffer, address);
     if (nbytes < 0)
       throw MakeSocketError("Failed to send");
   } catch (...) {
@@ -75,8 +81,6 @@ Server::OnDatagramReceived(Client &&client,
   client.key = FromBE64(header.key);
 
   const auto &ping = *(const PingPacket *)data;
-  const auto &fix = *(const FixPacket *)data;
-  const auto &traffic = *(const TrafficRequestPacket *)data;
   const auto &user_name = *(const UserNameRequestPacket *)data;
   const auto &wave = ((const WaveSubmitPacket *)data)->wave;
   const auto &thermal = ((const ThermalSubmitPacket *)data)->thermal;
@@ -90,25 +94,15 @@ Server::OnDatagramReceived(Client &&client,
     break;
 
   case FIX:
-    if (length < sizeof(fix))
-      return;
-
-    OnFix(client,
-          ImportTimeMs(fix.time),
-          fix.flags & ToBE32(FixPacket::FLAG_LOCATION)
-          ? ImportGeoPoint(fix.location)
-          : ::GeoPoint::Invalid(),
-          fix.flags & ToBE32(FixPacket::FLAG_ALTITUDE)
-          ? (int16_t)FromBE16(fix.altitude)
-          : -1);
+    if (const auto received = ImportFix({(const std::byte *)data, length}))
+      OnFix(client, *received);
     break;
 
   case TRAFFIC_REQUEST:
-    if (length < sizeof(traffic))
-      return;
-
-    OnTrafficRequest(client,
-                     traffic.flags & ToBE32(TrafficRequestPacket::FLAG_NEAR));
+    if (const auto request =
+          ImportTrafficRequest({(const std::byte *)data, length}))
+      OnTrafficRequest(client, request->nearby, request->location,
+                       request->altitude, request->cookie);
     break;
 
   case USER_NAME_REQUEST:

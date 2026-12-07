@@ -10,18 +10,16 @@
 #include "Profile/Keys.hpp"
 #include "UIGlobals.hpp"
 #include "MapWindow/GlueMapWindow.hpp"
+#include "MapWindow/UserMapScale.hpp"
 #include "Units/Units.hpp"
-#include "UIState.hpp"
 #include "Pan.hpp"
 #include "PageActions.hpp"
 #include "Math/Constants.hpp"
 #include "Screen/Layout.hpp"
+#include "Asset.hpp"
+#include "Hardware/CPU.hpp"
 
-#ifdef ENABLE_OPENGL
-#include "ui/canvas/opengl/Globals.hpp"
-#endif
-
-#include <algorithm> // for std::clamp()
+#include <cmath>
 
 // eventAutoZoom - Turn on|off|toggle AutoZoom
 // misc:
@@ -148,12 +146,23 @@ InputEvents::sub_PanCursor(int dx, int dy)
   if (!projection.IsValid())
     return;
 
+  /* A repeat arrives before the 180 ms glide ends.  Step from the
+     pending target so the key does not lose the rest of that glide. */
   auto pt = projection.GetScreenOrigin();
+  const GeoPoint target = map_window->GetAnimatedPanTarget();
+  if (target.IsValid())
+    pt = projection.GeoToScreen(target);
+
   pt.x -= dx * Layout::FastScale(40);
   pt.y -= dy * Layout::FastScale(40);
-  map_window->SetLocation(projection.ScreenToGeo(pt));
+  const GeoPoint location = projection.ScreenToGeo(pt);
 
-  map_window->QuickRedraw();
+  /* Same choice as keyboard zoom: glide on a fast colour display. */
+  if (HasEPaper() || IsSlowCPU()) {
+    map_window->SetLocation(location);
+    map_window->QuickRedraw();
+  } else
+    map_window->AnimateLocation(location);
 }
 
 // called from UI or input event handler (same thread)
@@ -179,38 +188,45 @@ InputEvents::sub_AutoZoom(int vswitch)
 void
 InputEvents::sub_SetZoom(double value)
 {
-  MapSettings &settings_map = CommonInterface::SetMapSettings();
   GlueMapWindow *map_window = PageActions::ShowMap();
   if (map_window == NULL)
     return;
 
-  const DisplayMode displayMode = CommonInterface::GetUIState().display_mode;
-  if (settings_map.auto_zoom_enabled &&
-      !(displayMode == DisplayMode::CIRCLING && settings_map.circle_zoom_enabled) &&
-      !IsPanning()) {
-    settings_map.auto_zoom_enabled = false;  // disable autozoom if user manually changes zoom
-    Profile::Set(ProfileKeys::AutoZoom, false);
-    Message::AddMessage(_("Auto. zoom off"));
+  if (!IsPanning())
+    DisableAutoZoomForManualScale();
+  map_window->HoldClimbZoom();
+
+  value = ClampUserMapScale(value);
+  /* SetFreeMapScale keeps the factor just applied.  SetMapScale would
+     snap back onto the fixed rung list. */
+  if (HasEPaper() || IsSlowCPU()) {
+    map_window->SetFreeMapScale(value);
+    map_window->QuickRedraw();
+  } else
+    map_window->AnimateFreeMapScale(value);
+}
+
+void
+InputEvents::eventDistanceRings(const char *misc)
+{
+  MapSettings &settings_map = CommonInterface::SetMapSettings();
+
+  if (StringIsEqual(misc, "toggle"))
+    settings_map.distance_rings_enabled = !settings_map.distance_rings_enabled;
+  else if (StringIsEqual(misc, "on"))
+    settings_map.distance_rings_enabled = true;
+  else if (StringIsEqual(misc, "off"))
+    settings_map.distance_rings_enabled = false;
+  else if (StringIsEqual(misc, "show")) {
+    Message::AddMessage(settings_map.distance_rings_enabled
+                        ? _("Distance rings on")
+                        : _("Distance rings off"));
+    return;
   }
 
-  auto vmin = CommonInterface::GetComputerSettings().polar.glide_polar_task.GetVMin();
-  auto scale_2min_distance = vmin * 12;
-  const double scale_100m = 10;
-  double scale_1600km = 1600*100;
-
-#ifdef ENABLE_OPENGL
-  if (OpenGL::max_map_scale > 0)
-    scale_1600km = std::min(scale_1600km,
-                            double(OpenGL::max_map_scale));
-#endif
-
-  auto minreasonable = displayMode == DisplayMode::CIRCLING
-    ? scale_100m
-    : std::max(scale_100m, scale_2min_distance);
-
-  value = std::clamp(value, minreasonable, scale_1600km);
-  map_window->SetMapScale(value);
-  map_window->QuickRedraw();
+  Profile::Set(ProfileKeys::DistanceRingsEnabled,
+               settings_map.distance_rings_enabled);
+  ActionInterface::SendMapSettings(true);
 }
 
 void
@@ -225,24 +241,13 @@ InputEvents::sub_ScaleZoom(int vswitch)
   if (!projection.IsValid())
     return;
 
-  auto value = projection.GetMapScale();
+  if (vswitch == 0)
+    return;
 
-  if (projection.HaveScaleList()) {
-    value = projection.StepMapScale(value, -vswitch);
-  } else {
-    if (vswitch == 1)
-      // zoom in a little
-      value /= M_SQRT2;
-    else if (vswitch == -1)
-      // zoom out a little
-      value *= M_SQRT2;
-    else if (vswitch == 2)
-      // zoom in a lot
-      value /= 2;
-    else if (vswitch == -2)
-      // zoom out a lot
-      value *= 2;
-  }
-
+  /* One step is half an octave, a factor of sqrt(2).  Two steps
+     is a factor of two.  Positive zooms in.  A glide still running
+     steps from its target, so the next press adds to that step. */
+  auto value = map_window->GetZoomStepScale();
+  value *= std::pow(M_SQRT1_2, vswitch);
   sub_SetZoom(value);
 }

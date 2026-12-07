@@ -4,7 +4,7 @@
 #pragma once
 
 #include "GPSState.hpp"
-#include "NMEA/Validity.hpp"
+#include "time/Validity.hpp"
 #include "NMEA/ExternalSettings.hpp"
 #include "NMEA/Acceleration.hpp"
 #include "NMEA/Gyroscope.hpp"
@@ -116,6 +116,11 @@ struct NMEAInfo {
 
   /** GPS altitude AMSL (m) */
   double gps_altitude;
+
+  Validity gps_ellipsoid_altitude_available;
+
+  /** GPS altitude above WGS84 ellipsoid (m) */
+  double gps_ellipsoid_altitude;
 
   /**
    * Static pressure value [Pa].
@@ -269,17 +274,29 @@ struct NMEAInfo {
   //################
 
   /**
-   * Is external wind information available?
+   * Is external average wind information available?
    * @see ExternalWindSpeed
    * @see ExternalWindDirection
    */
   Validity external_wind_available;
 
   /**
-   * The wind read from the device.  If ExternalWindAvailable is
-   * false, then this value is undefined.
+   * The average wind read from the device.  If ExternalWindAvailable
+   * is false, then this value is undefined.
    */
   SpeedVector external_wind;
+
+  /**
+   * Is external instantaneous wind information available?
+   */
+  Validity external_instantaneous_wind_available;
+
+  /**
+   * The instantaneous wind read from the device.  If
+   * ExternalInstantaneousWindAvailable is false, then this value is
+   * undefined.
+   */
+  SpeedVector external_instantaneous_wind;
 
   /**
    * Is temperature information available?
@@ -321,6 +338,11 @@ struct NMEAInfo {
 
   Validity heart_rate_available;
   unsigned heart_rate;
+
+  Validity blood_oxygen_available;
+
+  /** blood oxygen saturation (SpO2) [percent] */
+  unsigned blood_oxygen;
 
   Validity engine_noise_level_available;
   unsigned engine_noise_level;
@@ -383,6 +405,7 @@ struct NMEAInfo {
     location_available.Clear();
     gps_altitude = _altitude;
     gps_altitude_available.Clear();
+    gps_ellipsoid_altitude_available.Clear();
   }
 
   void ProvideTime(TimeStamp time) noexcept;
@@ -425,6 +448,12 @@ struct NMEAInfo {
    * the previous altitude was not present or the same/lower priority.
    */
   constexpr void ProvidePressureAltitude(double value) noexcept {
+    /* Replacing weak pressure (e.g. FLARM $PGRMZ) with strong pressure clears
+       the FLARM igc mirror so IGCFix does not prefer stale igc_pressure_altitude.
+       Logger igc from another sentence (e.g. $PLXVS) can be applied after. */
+    if (pressure_altitude_available && pressure_altitude_weak)
+      igc_pressure_altitude_available.Clear();
+
     pressure_altitude = value;
     pressure_altitude_weak = false;
     pressure_altitude_available.Update(clock);
@@ -598,11 +627,20 @@ struct NMEAInfo {
   }
 
   /**
-   * Set the external wind value.
+   * Set the external average wind value.
    */
   constexpr void ProvideExternalWind(const SpeedVector &value) noexcept {
     external_wind = value;
     external_wind_available.Update(clock);
+  }
+
+  /**
+   * Set the external instantaneous wind value.
+   */
+  constexpr void
+  ProvideExternalInstantaneousWind(const SpeedVector &value) noexcept {
+    external_instantaneous_wind = value;
+    external_instantaneous_wind_available.Update(clock);
   }
 
   /**

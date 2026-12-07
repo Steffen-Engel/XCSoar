@@ -3,12 +3,24 @@
 
 #pragma once
 
+#include <memory>
+
+class Widget;
 namespace UI { class SingleWindow; }
 
 void dlgBasicSettingsShowModal();
 
 void dlgChecklistShowModal();
+
+/**
+ * Called from #SettingsLeave when the checklist file path in Site Files
+ * was saved so the next checklist open uses the new profile entry.
+ */
+void dlgChecklistNotifySiteFileChanged() noexcept;
 void dlgConfigurationShowModal();
+
+/** Open Configuration on an existing menu page. */
+void dlgConfigurationShowPage(std::unique_ptr<Widget> (*page)());
 void dlgConfigFontsShowModal();
 
 void ShowWindSettingsDialog();

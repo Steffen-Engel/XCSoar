@@ -52,7 +52,10 @@ Profile::Load(const ProfileMap &map, MapSettings &settings)
 
   map.GetEnum(ProfileKeys::WindArrowStyle, settings.wind_arrow_style);
 
-  map.GetEnum(ProfileKeys::SkyLinesTrafficMapMode, settings.skylines_traffic_map_mode);
+  if (!map.GetEnum(ProfileKeys::OnlineTrafficMapMode,
+                   settings.online_traffic_map_mode))
+    map.GetEnum(ProfileKeys::SkyLinesTrafficMapMode,
+                settings.online_traffic_map_mode);
 
   settings.waypoint.LoadFromProfile();
 
@@ -117,6 +120,7 @@ Profile::Load(const ProfileMap &map, MapSettings &settings)
   map.Get(ProfileKeys::FadeTraffic, settings.fade_traffic);
 
   map.Get(ProfileKeys::EnableThermalProfile, settings.show_thermal_profile);
+  map.Get(ProfileKeys::DistanceRingsEnabled, settings.distance_rings_enabled);
   map.Get(ProfileKeys::EnableFinalGlideBarMC0,
           settings.final_glide_bar_mc0_enabled);
   map.GetEnum(ProfileKeys::FinalGlideBarDisplayMode,
@@ -133,12 +137,23 @@ Profile::Load(const ProfileMap &map, MapSettings &settings)
 
   map.Get(ProfileKeys::Show95PercentRuleHelpers,
           settings.show_95_percent_rule_helpers);
+
+  map.Get(ProfileKeys::RaspLayerOpacity,
+          settings.rasp_layer_opacity);
+  settings.rasp_layer_opacity =
+      std::clamp(settings.rasp_layer_opacity, uint8_t(0), uint8_t(100));
+
+  if (!map.GetEnum(ProfileKeys::RaspContours, settings.rasp_contour_density) ||
+      unsigned(settings.rasp_contour_density) >=
+      unsigned(ContourDensity::COUNT))
+    settings.rasp_contour_density = ContourDensity::OFF;
 }
 
 void
 Profile::Load(const ProfileMap &map, TrailSettings &settings)
 {
   map.Get(ProfileKeys::TrailDrift, settings.wind_drift_enabled);
+  map.GetEnum(ProfileKeys::TrailFade, settings.fade);
   map.Get(ProfileKeys::SnailWidthScale, settings.scaling_enabled);
   map.GetEnum(ProfileKeys::SnailType, settings.type);
   map.GetEnum(ProfileKeys::SnailTrail, settings.length);
