@@ -18,7 +18,7 @@ enum Controls {
   GPS,
   NumSat,
   Vario,
-  FLARM,
+  FlarmStatus,
   Logger,
   Battery,
   Network,
@@ -36,20 +36,6 @@ GetGPSStatus(const NMEAInfo &basic) noexcept
     return N_("2D fix");
   else
     return N_("3D fix");
-}
-
-static const char *const net_state_strings[] = {
-  N_("Unknown"),
-  N_("Disconnected"),
-  N_("Connected"),
-  N_("Roaming"),
-};
-
-[[gnu::pure]]
-static const char *
-ToString(NetState state) noexcept
-{
-  return gettext(net_state_strings[unsigned(state)]);
 }
 
 void
@@ -72,8 +58,14 @@ SystemStatusPanel::Refresh() noexcept
     // valid but unknown number of sats
     SetText(NumSat, _("Unknown"));
 
-  SetText(Vario, basic.total_energy_vario_available
-          ? _("Connected") : _("Disconnected"));
+  if (basic.netto_vario_available)
+    SetText(Vario, _("Netto"));
+  else if (basic.total_energy_vario_available)
+    SetText(Vario, C_("Status", "Total energy"));
+  else if (basic.noncomp_vario_available)
+    SetText(Vario, C_("Status", "Uncompensated"));
+  else
+    SetText(Vario, _("Disconnected"));
 
   Temp = basic.flarm.status.available
     ? _("Connected")
@@ -87,7 +79,7 @@ SystemStatusPanel::Refresh() noexcept
     Temp.push_back(')');
   }
 
-  SetText(FLARM, Temp);
+  SetText(FlarmStatus, Temp);
 
   SetText(Logger, backend_components->igc_logger != nullptr &&
           backend_components->igc_logger->IsLoggerActive()
@@ -108,7 +100,7 @@ SystemStatusPanel::Refresh() noexcept
 
   SetText(Battery, Temp);
 
-  SetText(Network, ToString(GetNetState()));
+  SetText(Network, NetStateText::ToString(GetNetState()));
 }
 
 void

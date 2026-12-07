@@ -9,6 +9,9 @@
 const char *
 TrafficDatabases::FindNameById(FlarmId id) const noexcept
 {
+  if (!id.IsDefined())
+    return nullptr;
+
   // try to find flarm from userFile (secondary names)
   const char *name = flarm_names.Get(id);
   if (name != nullptr)
@@ -30,24 +33,6 @@ TrafficDatabases::FindNameById(FlarmId id) const noexcept
     return record->callsign;
 
   return nullptr;
-}
-
-FlarmId
-TrafficDatabases::FindIdByName(const char *name) const noexcept
-{
-  assert(!StringIsEmpty(name));
-
-  // try to find flarm from userFile
-  const FlarmId id = flarm_names.Get(name);
-  if (id.IsDefined())
-    return id;
-
-  // try to find flarm from FlarmNet.org File
-  const FlarmNetRecord *record = flarm_net.FindFirstRecordByCallSign(name);
-  if (record != NULL)
-    return record->id;
-
-  return FlarmId::Undefined();
 }
 
 unsigned

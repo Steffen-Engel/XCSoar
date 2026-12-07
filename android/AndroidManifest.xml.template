@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           package="@PACKAGE_NAME@"
           android:installLocation="auto"
-          android:versionCode="74500000"
-          android:versionName="7.45">
+          android:versionCode="74800000"
+          android:versionName="7.48">
   <!--
     versionCode / versionName are replaced for CI Android jobs in
     .github/workflows/build-native.yml (master and release tags only).
@@ -33,11 +33,42 @@
               android:exported="true"
               android:icon="@mipmap/ic_launcher"
               android:label="@APP_LABEL@"
+              android:enableOnBackInvokedCallback="true"
               android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale"
               android:launchMode="singleInstance">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+
+      <!-- Open an IGC file and replay it. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:scheme="content" />
+        <data android:scheme="file" />
+        <data android:mimeType="application/vnd.fai.igc" />
+        <data android:mimeType="application/x-igc" />
+      </intent-filter>
+      <!-- host is required or Android ignores pathPattern and this
+           filter claims every VIEW. A type is required too: the file
+           manager sets application/octet-stream, and a filter with no
+           type does not match that intent. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:scheme="content" android:host="*"
+              android:mimeType="*/*"
+              android:pathPattern=".*\\.igc" />
+        <data android:scheme="content" android:host="*"
+              android:mimeType="*/*"
+              android:pathPattern=".*\\.IGC" />
+        <data android:scheme="file" android:host="*"
+              android:mimeType="*/*"
+              android:pathPattern=".*\\.igc" />
+        <data android:scheme="file" android:host="*"
+              android:mimeType="*/*"
+              android:pathPattern=".*\\.IGC" />
       </intent-filter>
 
       <intent-filter>
@@ -55,11 +86,30 @@
       <!-- Support ultra-wide displays and edge-to-edge rendering -->
       <meta-data android:name="android.max_aspect"
                  android:value="3.0"/>
+      <meta-data android:name="android.app.shortcuts"
+                 android:resource="@xml/shortcuts" />
     </activity>
+
+    <!-- Launcher shortcut. Opens the documents root, then goes away. -->
+    <activity android:name="org.xcsoar.BrowseDataActivity"
+              android:exported="true"
+              android:theme="@android:style/Theme.NoDisplay"
+              android:excludeFromRecents="true"
+              android:noHistory="true"/>
 
     <service android:name="org.xcsoar.MyService" android:foregroundServiceType="location"/>
 
-    <!-- this Activity receives scanned QR codes -->
+    <!-- this Activity scans task QR codes with the built-in camera.
+         hardwareAccelerated is spelled out because the TextureView
+         showing the camera preview draws nothing without it, and never
+         hands out the SurfaceTexture the scanner waits for. -->
+    <activity android:name="org.xcsoar.QRScannerActivity"
+              android:exported="false"
+              android:hardwareAccelerated="true"
+              android:screenOrientation="portrait"
+              android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"/>
+
+    <!-- this Activity receives QR codes scanned by another app -->
     <activity android:name="org.xcsoar.ReceiveTaskActivity"
               android:exported="true">
       <intent-filter>
@@ -70,6 +120,11 @@
         <!-- URI scheme for XCTrack v2 tasks, see
              https://xctrack.org/Competition_Interfaces.html -->
         <data android:scheme="xctsk" />
+        <!-- XCSoar task file, "XCS:" plus the .tsk XML.  Android
+             delivers the scheme in lower case. -->
+        <data android:scheme="xcs" />
+        <!-- SeeYou task file, "CUP:" plus the .cup text. -->
+        <data android:scheme="cup" />
       </intent-filter>
     </activity>
 
@@ -87,11 +142,14 @@
       <intent-filter>
         <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
       </intent-filter>
+      <!-- checked by file sync apps; do not rename -->
+      <meta-data android:name="org.xcsoar.DOCUMENT_TREE"
+                 android:value="true" />
     </provider>
 
   </application>
 
-  <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="35"/>
+  <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="36"/>
 
   <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
                    android:usesPermissionFlags="neverForLocation"/>
@@ -103,6 +161,9 @@
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
+
+  <!-- used only to scan task QR codes, on demand -->
+  <uses-permission android:name="android.permission.CAMERA"/>
 
   <!-- required since Android 13 / targetSdkVersion 33+ for posting notifications -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -132,6 +193,8 @@
   <uses-feature android:name="android.hardware.location.network" android:required="false"/>
   <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
   <uses-feature android:name="android.hardware.usb.accessory" android:required="false"/>
+  <uses-feature android:name="android.hardware.camera" android:required="false"/>
+  <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
 
   <!-- enable USB host mode -->
   <uses-feature android:name="android.hardware.usb.host" android:required="false" />

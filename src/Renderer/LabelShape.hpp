@@ -12,4 +12,10 @@ enum class LabelShape : uint8_t {
   OUTLINED_INVERTED,
   ROUNDED_WHITE,
   ROUNDED_BLACK,
+
+  /**
+   * Rounded label with a soft shadow. The corner matches a NOTAM
+   * label.
+   */
+  ROUNDED,
 };

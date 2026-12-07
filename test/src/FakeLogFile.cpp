@@ -9,11 +9,17 @@
 #include <exception>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
+
+static const bool quiet = getenv("HARNESS_ACTIVE") != nullptr;
 
 void
 LogString(std::string_view s) noexcept
 {
+  if (quiet)
+    return;
+
   fprintf(stderr, "%.*s\n",
           int(s.size()), s.data());
 }
@@ -33,6 +39,9 @@ LogVFmt(fmt::string_view format_str, fmt::format_args args) noexcept
 void
 LogFormat(const char *fmt, ...) noexcept
 {
+  if (quiet)
+    return;
+
   va_list ap;
 
   va_start(ap, fmt);

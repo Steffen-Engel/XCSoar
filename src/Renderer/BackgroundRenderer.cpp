@@ -10,6 +10,18 @@
 BackgroundRenderer::BackgroundRenderer() noexcept = default;
 BackgroundRenderer::~BackgroundRenderer() noexcept = default;
 
+bool
+BackgroundRenderer::AreContoursVisible() const noexcept
+{
+  return renderer && renderer->AreContoursVisible();
+}
+
+unsigned
+BackgroundRenderer::GetContourSpacing() const noexcept
+{
+  return renderer ? renderer->GetContourSpacing() : 0;
+}
+
 void
 BackgroundRenderer::Flush() noexcept
 {
@@ -45,6 +57,9 @@ BackgroundRenderer::Draw(Canvas& canvas,
     }
 
     renderer->SetSettings(terrain_settings);
+#ifdef ENABLE_OPENGL
+    renderer->SetScaleInFlux(scale_in_flux);
+#endif
     if (renderer->Generate(proj, shading_angle))
       renderer->Draw(canvas, proj);
   }

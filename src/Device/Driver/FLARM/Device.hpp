@@ -8,6 +8,7 @@
 #include "Device/Driver.hpp"
 #include "Device/SettingsMap.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -18,6 +19,7 @@ class OperationEnvironment;
 class RecordedFlightList;
 struct RecordedFlightInfo;
 class NMEAInputLine;
+struct FlarmRange;
 
 class FlarmDevice: public AbstractDevice
 {
@@ -33,6 +35,39 @@ class FlarmDevice: public AbstractDevice
   Mode mode = Mode::UNKNOWN;
   bool was_binary = false;
 
+  /**
+   * The settings the XCSoar Cloud needs to forward fixes to the Open
+   * Glider Network, one bit each (#OGNConfig).
+   */
+  enum OGNConfig : uint8_t {
+    OGN_RADIOID = 0x1,
+    OGN_ACFT = 0x2,
+    OGN_PRIV = 0x4,
+    OGN_NOTRACK = 0x8,
+    OGN_ALL = 0xf,
+  };
+
+  /**
+   * Which of the #OGNConfig settings the FLARM has answered since the
+   * link was established.  XCSoar forgets them with the rest of the
+   * FLARM data when the FLARM falls silent, and the request sent then
+   * gets no answer, so OnSysTicker() asks again.  Written by the port
+   * thread, reset by LinkTimeout().
+   */
+  std::atomic<uint8_t> ogn_config_received = 0;
+
+  /**
+   * OnSysTicker() calls (about one per second) until the #OGNConfig
+   * settings are requested again, and how many more requests may be
+   * sent; an old FLARM that does not know a setting answers each
+   * request with an error.
+   */
+  unsigned ogn_config_countdown = OGN_CONFIG_RETRY_TICKS;
+  unsigned ogn_config_requests_left = OGN_CONFIG_MAX_RETRIES;
+
+  static constexpr unsigned OGN_CONFIG_RETRY_TICKS = 30;
+  static constexpr unsigned OGN_CONFIG_MAX_RETRIES = 10;
+
   uint16_t sequence_number = 0;
 
   /**
@@ -40,9 +75,24 @@ class FlarmDevice: public AbstractDevice
    */
   DeviceSettingsMap<std::string> settings;
 
+private:
+  bool is_power_flarm = false;
+
 public:
   FlarmDevice(Port &_port)
     :port(_port) {}
+
+  /**
+   * Sets the PowerFLARM device capabilities status.
+   */
+  void SetPowerFlarm(bool state) { is_power_flarm = state; }
+
+  /**
+   * Checks if the connected hardware features PowerFLARM capabilities.
+   *
+   * @return True if task declaration limits can safely be bypassed.
+   */
+  bool IsPowerFlarm() const { return is_power_flarm; }
 
   /**
    * Write a setting to the FLARM.
@@ -98,11 +148,12 @@ protected:
   bool TextMode(OperationEnvironment &env);
   bool BinaryMode(OperationEnvironment &env);
 
-  bool ParsePFLAC(NMEAInputLine &line);
+  bool ParsePFLAC(NMEAInputLine &line, NMEAInfo &info);
 
 public:
   /* virtual methods from class Device */
   void LinkTimeout() override;
+  void OnSysTicker() override;
   bool EnableNMEA(OperationEnvironment &env) override;
   bool ParseNMEA(const char *line, struct NMEAInfo &info) override;
 
@@ -129,6 +180,13 @@ public:
   bool SetCompetitionClass(const char *competition_class,
                            OperationEnvironment &env);
 
+  /**
+   * Read PFLAC DEVTYPE.  Stops the port thread first, so the answer
+   * is not consumed by the NMEA parser.
+   */
+  bool ReadDeviceType(char *buffer, size_t length,
+                      OperationEnvironment &env);
+
   bool GetStealthMode(bool &enabled, OperationEnvironment &env);
   bool SetStealthMode(bool enabled, OperationEnvironment &env);
   bool GetRange(unsigned &range, OperationEnvironment &env);
@@ -146,7 +204,33 @@ public:
    */
   void RunSimulation(unsigned scenario, OperationEnvironment &env);
 
+  /**
+   * Read the radio range statistics (PFLAN,R,RANGE).  PowerFLARM
+   * only; a Classic FLARM does not answer.
+   *
+   * Throws on error.
+   *
+   * @return false if the answer did not arrive completely in time,
+   * e.g. from a Classic FLARM
+   */
+  bool ReadRangeStatistics(FlarmRange &range, OperationEnvironment &env);
+
+  /**
+   * Reset the radio range statistics (PFLAN,S,RESET), e.g. after an
+   * antenna change.  PowerFLARM only.
+   *
+   * Throws on error.
+   *
+   * @return false if the device did not confirm in time
+   */
+  bool ResetRangeStatistics(OperationEnvironment &env);
+
 private:
+  /**
+   * Ask the FLARM for the #OGNConfig settings.
+   */
+  void RequestOGNConfig(OperationEnvironment &env);
+
   /**
    * Sends the supplied sentence with a $ prepended and a line break appended
    */
@@ -261,6 +345,22 @@ private:
    */
   bool BinaryPing(OperationEnvironment &env,
                   std::chrono::steady_clock::duration timeout);
+
+  enum class BinaryPingResult : uint8_t {
+    ACK,
+    REFUSED,
+    TIMEOUT,
+  };
+
+  /**
+   * Binary ping that also watches @p matcher.  A completed
+   * "$PFLAX,A,ERROR,NOTSUPPORTED" sentence is REFUSED; the device
+   * stayed in NMEA and further binary frames will not be answered.
+   */
+  BinaryPingResult
+  BinaryPingWatch(OperationEnvironment &env,
+                  std::chrono::steady_clock::duration timeout,
+                  FLARM::PFLAXNotSupportedMatcher &matcher);
 
   /**
    * "Resets the device. The only way to resume normal operation."

@@ -3,18 +3,22 @@
 
 #include "Dialogs/TextEntry.hpp"
 #include "WidgetDialog.hpp"
+#include "Form/TextEntryBuffer.hpp"
+#include "Asset.hpp"
+#include "ui/event/TextInput.hpp"
+#include "Screen/Layout.hpp"
 #include "Language/Language.hpp"
 #include "Widget/WindowWidget.hpp"
 #include "ui/canvas/Canvas.hpp"
 #include "ui/event/KeyCode.hpp"
 #include "UIGlobals.hpp"
 #include "Look/DialogLook.hpp"
-#include "util/CharUtil.hxx"
 #include "util/Macros.hpp"
-#include "util/StringStrip.hxx"
 #include "util/TruncateString.hpp"
+#include "util/UTF8.hpp"
 
 #include <algorithm>
+#include <utility>
 
 #include <string.h>
 
@@ -25,17 +29,18 @@ enum Buttons {
   RIGHT,
 };
 
-static constexpr size_t MAX_TEXTENTRY = 40;
+static constexpr size_t MAX_TEXTENTRY = TextEntryBuffer::CAPACITY;
 
 static constexpr char EntryLetters[] =
-  " ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890.-";
+  " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+  "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 
 static constexpr unsigned MAXENTRYLETTERS = ARRAY_SIZE(EntryLetters) - 1;
+static constexpr unsigned DELETE_SELECTION = MAXENTRYLETTERS;
 
 /**
- * Find a letter in the list and returns its index.  Returns 0
- * (i.e. the index of the space character) if the given letter is
- * unknown.
+ * Find a letter in the list and return its index. Return the space
+ * character index (zero) if the given letter is unknown.
  */
 [[gnu::const]]
 static unsigned
@@ -48,139 +53,165 @@ FindEntryLetter(char ch)
   return 0;
 }
 
-class KnobTextEntryWindow final : public PaintWindow {
-  const size_t max_width;
-
-  unsigned int cursor;
-  int lettercursor;
-
-  char buffer[MAX_TEXTENTRY];
+class KnobTextEntryWindow final : public TextEntryField {
+  TextEntryBuffer buffer;
+  AllowedCharacters allowed_characters;
+  int lettercursor = 0;
+  bool continue_after_cycle = false;
 
 public:
-  KnobTextEntryWindow(const char *text, size_t width)
-    :max_width(std::min(MAX_TEXTENTRY, width)),
-     cursor(0), lettercursor(0) {
-    CopyTruncateString(buffer, max_width, text);
+  KnobTextEntryWindow(const char *text, size_t width, AllowedCharacters allowed)
+    :buffer(text, width), allowed_characters(std::move(allowed)) {
+    buffer.Home();
     MoveCursor();
   }
 
-  char *GetValue() {
-    return buffer;
-  }
+  const char *GetValue() const noexcept { return buffer.GetValue(); }
 
 private:
-  void UpdateCursor() {
-    if (lettercursor >= (int)MAXENTRYLETTERS)
-      lettercursor = 0;
+  const char *GetAllowedCharacters() const {
+    if (!allowed_characters)
+      return nullptr;
+    char prefix[MAX_TEXTENTRY];
+    CopyTruncateString(prefix, sizeof(prefix), buffer.GetValue());
+    /* The cursor always lands on a complete UTF-8 character boundary. */
+    prefix[buffer.GetCursor()] = 0;
+    return allowed_characters(prefix);
+  }
 
-    if (lettercursor < 0)
-      lettercursor = MAXENTRYLETTERS - 1;
-
-    buffer[cursor] = EntryLetters[lettercursor];
-
-    if (IsDefined())
-      Invalidate();
+  void RefreshField() noexcept {
+    const bool delete_selected = lettercursor == DELETE_SELECTION;
+    const auto target = delete_selected && buffer.GetSequenceLength() == 0
+      ? buffer.GetPreviousCursor() : buffer.GetCursor();
+    SetValue(buffer.GetValue(), target);
   }
 
   void MoveCursor() {
-    if (cursor >= strlen(buffer))
-      buffer[cursor + 1] = 0;
+    continue_after_cycle = false;
+    lettercursor = buffer.GetSequenceLength() == 1
+      ? FindEntryLetter(buffer.GetValue()[buffer.GetCursor()])
+      : 0;
+    RefreshField();
+  }
 
-    lettercursor = FindEntryLetter(ToUpperASCII(buffer[cursor]));
-
-    UpdateCursor();
+  void CycleLetter(int direction) {
+    const char *allowed = GetAllowedCharacters();
+    for (unsigned i = 0; i <= MAXENTRYLETTERS; ++i) {
+      lettercursor = (lettercursor + direction + MAXENTRYLETTERS + 1) %
+        (MAXENTRYLETTERS + 1);
+      if (lettercursor == DELETE_SELECTION) {
+        continue_after_cycle = false;
+        RefreshField();
+        return;
+      }
+      const char ch = EntryLetters[lettercursor];
+      if (allowed == nullptr || strchr(allowed, ch) != nullptr) {
+        const bool replaced = buffer.Replace(ch);
+        MoveCursor();
+        continue_after_cycle = replaced;
+        return;
+      }
+    }
   }
 
 public:
   bool MoveCursorLeft() {
-    if (cursor < 1)
-      return false;
-
-    --cursor;
+    const bool moved = buffer.MoveLeft();
     MoveCursor();
-    return true;
+    return moved;
   }
 
   bool MoveCursorRight() {
-    if (cursor + 2 >= max_width)
-      return false; // max width
+    const bool moved = buffer.MoveRight();
+    MoveCursor();
+    return moved;
+  }
 
-    ++cursor;
+  void IncrementLetter() { CycleLetter(1); }
+  void DecrementLetter() { CycleLetter(-1); }
+
+  bool Character(unsigned ch) {
+    if (ch < 0x20 || ch == 0x7f)
+      return false;
+    const bool moved = continue_after_cycle && buffer.MoveRight();
+    const char filtered = TextEntryBuffer::Filter(ch, GetAllowedCharacters());
+    if (filtered == 0 || !buffer.Insert(filtered)) {
+      if (moved)
+        buffer.MoveLeft();
+      return true;
+    }
     MoveCursor();
     return true;
   }
 
-  void IncrementLetter() {
-    ++lettercursor;
-    UpdateCursor();
-  }
-
-  void DecrementLetter() {
-    --lettercursor;
-    UpdateCursor();
+  bool KeyPress(unsigned key_code) {
+    switch (key_code) {
+    case KEY_RETURN:
+      if (lettercursor != DELETE_SELECTION)
+        return false;
+      if (!buffer.Delete())
+        buffer.Backspace();
+      RefreshField();
+      return true;
+    case KEY_BACK:
+    case KEY_F1:
+      buffer.Backspace();
+      break;
+    case KEY_DELETE:
+      buffer.Delete();
+      break;
+    case KEY_HOME:
+      buffer.Home();
+      break;
+    case KEY_END:
+      buffer.End();
+      break;
+    case KEY_SPACE:
+      return true; // text is delivered separately by some backends
+    default:
+      return false;
+    }
+    MoveCursor();
+    return true;
   }
 
 protected:
-  /* virtual methods from class Window */
   void OnPaint(Canvas &canvas) noexcept override;
 };
 
 void
 KnobTextEntryWindow::OnPaint(Canvas &canvas) noexcept
 {
-  const PixelRect rc = GetClientRect();
-
-  canvas.Clear(COLOR_BLACK);
-
-  // Do the actual painting of the text
-  const DialogLook &look = UIGlobals::GetDialogLook();
-  canvas.Select(look.text_font);
-
-  PixelSize tsize = canvas.CalcTextSize(buffer);
-  PixelSize tsizec = canvas.CalcTextSize({buffer, cursor});
-  PixelSize tsizea = canvas.CalcTextSize({buffer, cursor + 1});
-
-  BulkPixelPoint p[5];
-  p[0].x = 10;
-  p[0].y = (rc.GetHeight() - tsize.height - 5) / 2;
-
-  p[2].x = p[0].x + tsizec.width;
-  p[2].y = p[0].y + tsize.height + 5;
-
-  p[3].x = p[0].x + tsizea.width;
-  p[3].y = p[0].y + tsize.height + 5;
-
-  p[1].x = p[2].x;
-  p[1].y = p[2].y - 2;
-
-  p[4].x = p[3].x;
-  p[4].y = p[3].y - 2;
-
-  canvas.SelectWhitePen();
-  canvas.DrawPolyline(p + 1, 4);
-
-  canvas.SetBackgroundTransparent();
-  canvas.SetTextColor(COLOR_WHITE);
-  canvas.DrawText(p[0], buffer);
+  TextEntryField::OnPaint(canvas);
+  if (lettercursor == DELETE_SELECTION) {
+    const int pad = (int)Layout::GetTextPadding() * 2;
+    canvas.DrawText({pad, pad}, _("[DEL]"));
+  }
 }
 
 class KnobTextEntryWidget final : public WindowWidget {
   const char *const text;
   const size_t width;
+  AllowedCharacters allowed;
 
 public:
-  KnobTextEntryWidget(const char *_text, size_t _width) noexcept
-    :text(_text), width(_width) {}
+  KnobTextEntryWidget(const char *_text, size_t _width,
+                      AllowedCharacters _allowed) noexcept
+    :text(_text), width(_width), allowed(std::move(_allowed)) {}
 
   auto &GetWindow() noexcept {
     return (KnobTextEntryWindow &)WindowWidget::GetWindow();
   }
 
-  char *GetValue() {
+  const char *GetValue() {
     return GetWindow().GetValue();
   }
 
   void CreateButtons(WidgetDialog &dialog);
+
+  bool KeyPress(unsigned key_code) noexcept override {
+    return GetWindow().KeyPress(key_code);
+  }
 
   /* virtual methods from class Widget */
 
@@ -189,7 +220,7 @@ public:
     WindowStyle style;
     style.Hide();
 
-    auto w = std::make_unique<KnobTextEntryWindow>(text, width);
+    auto w = std::make_unique<KnobTextEntryWindow>(text, width, allowed);
     w->Create(parent, rc, style);
     SetWindow(std::move(w));
   }
@@ -211,9 +242,9 @@ KnobTextEntryWidget::CreateButtons(WidgetDialog &dialog)
   dialog.AddButtonKey(KEY_RIGHT);
 }
 
-void
+bool
 KnobTextEntry(char *text, size_t width,
-              const char *caption)
+              const char *caption, AllowedCharacters allowed)
 {
   if (width == 0)
     width = MAX_TEXTENTRY;
@@ -221,12 +252,27 @@ KnobTextEntry(char *text, size_t width,
   TWidgetDialog<KnobTextEntryWidget>
     dialog(WidgetDialog::Full{}, UIGlobals::GetMainWindow(),
            UIGlobals::GetDialogLook(), caption);
-  dialog.SetWidget(text, width);
+  dialog.SetWidget(text, width, std::move(allowed));
+  dialog.SetCharacterFunction([&](unsigned ch) {
+    return dialog.GetWidget().GetWindow().Character(ch);
+  });
   dialog.AddButton(_("Close"), mrOK);
   dialog.GetWidget().CreateButtons(dialog);
 
-  if (dialog.ShowModal() == mrOK) {
-    StripRight(dialog.GetWidget().GetValue());
+  /* iOS can stop text events when the preceding editor hides its system
+     keyboard. Enable them again for an attached hardware keyboard. */
+  const bool system_text_input = UI::TextInput::HasScreenKeyboard() &&
+    HasKeyboard();
+  if (system_text_input)
+    UI::TextInput::ShowScreenKeyboard();
+  const bool accepted = dialog.ShowModal() == mrOK;
+  if (system_text_input)
+    UI::TextInput::HideScreenKeyboard();
+
+  if (accepted) {
     CopyTruncateString(text, width, dialog.GetWidget().GetValue());
+    return true;
   }
+
+  return false;
 }

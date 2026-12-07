@@ -15,10 +15,24 @@ class SymbolButtonRenderer : public ButtonRenderer {
 
   const StaticString<16> caption;
 
+  bool menu_scale;
+
+  bool map_overlay;
+
 public:
+  enum class Style {
+    DEFAULT,
+    MENU,
+    /** Rounded translucent face, the old map-label mark. */
+    OVERLAY,
+  };
+
   SymbolButtonRenderer(const ButtonLook &_look,
-                       StaticString<64>::const_pointer _caption) noexcept
-    :frame_renderer(_look), caption(_caption) {}
+                       StaticString<64>::const_pointer _caption,
+                       Style style=Style::DEFAULT) noexcept
+    :frame_renderer(_look), caption(_caption),
+     menu_scale(style == Style::MENU),
+     map_overlay(style == Style::OVERLAY) {}
 
   const ButtonLook &GetLook() const noexcept {
     return frame_renderer.GetLook();
@@ -30,6 +44,9 @@ public:
 
   void DrawButton(Canvas &canvas, const PixelRect &rc,
                   ButtonState state) const noexcept override;
+
+  [[gnu::pure]]
+  static bool IsSymbolCaption(const char *caption) noexcept;
 
 private:
   void DrawSymbol(Canvas &canvas, PixelRect rc,

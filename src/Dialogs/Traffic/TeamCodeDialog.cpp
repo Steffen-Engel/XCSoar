@@ -77,7 +77,7 @@ TeamCodeWidget::Prepare([[maybe_unused]] ContainerWindow &parent,
   AddReadOnly(_("Range"));
   AddReadOnly(_("Bearing"));
   AddReadOnly(_("Rel. bearing"));
-  AddReadOnly(_("Flarm lock"));
+  AddReadOnly(_("Flarm Lock"));
 }
 
 void
@@ -157,7 +157,12 @@ TeamCodeWidget::OnCodeClicked()
 
   TeamCodeSettings &settings =
     CommonInterface::SetComputerSettings().team_code;
-  settings.team_code.Update(newTeammateCode);
+  if (!settings.team_code.Update(newTeammateCode)) {
+    ShowMessageBox(_("Enter three to five ASCII letters or digits. "
+                     "Leave the code empty to clear it."),
+                   _("Error"), MB_OK);
+    return;
+  }
   if (settings.team_code.IsDefined())
     settings.team_flarm_id.Clear();
 }
@@ -187,7 +192,7 @@ TeamCodeWidget::OnFlarmLockClicked()
 
   if (count == 0) {
     ShowMessageBox(_("Unknown Competition Number"),
-                   _("Not Found"), MB_OK | MB_ICONINFORMATION);
+                   _("Not found"), MB_OK | MB_ICONINFORMATION);
     return;
   }
 

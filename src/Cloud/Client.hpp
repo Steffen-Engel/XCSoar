@@ -5,6 +5,7 @@
 
 #include "Geo/Boost/GeoPoint.hpp"
 #include "net/AllocatedSocketAddress.hxx"
+#include "Tracking/SkyLines/Import.hpp"
 
 #include <boost/intrusive/list.hpp>
 #include <boost/intrusive/set.hpp>
@@ -13,9 +14,13 @@
 #include <boost/range/iterator_range_core.hpp>
 #include <memory>
 #include <chrono>
+#include <optional>
 
 class Serialiser;
 class Deserialiser;
+
+/** FLARM aircraft type for glider (#FlarmTraffic::AircraftType::GLIDER). */
+static constexpr unsigned CLOUD_DEFAULT_AIRCRAFT_TYPE = 1;
 
 /**
  * A client which has submitted data to us recently.
@@ -50,10 +55,9 @@ struct CloudClient
   std::chrono::steady_clock::time_point stamp;
 
   /**
-   * The client wishes to receive traffic information until this time
-   * stamp.
+   * Last traffic snapshot sent to this client (monotonic clock).
    */
-  std::chrono::steady_clock::time_point wants_traffic =
+  std::chrono::steady_clock::time_point last_traffic_push =
     std::chrono::steady_clock::time_point::min();
 
   /**
@@ -73,6 +77,46 @@ struct CloudClient
    * Last known altitude.
    */
   int altitude;
+
+  /**
+   * Time of the last fix, as the client sent it: millisecond of day
+   * (UTC), may be bigger than one day if the flight has wrapped
+   * midnight.  Only valid if #time_of_day_valid is set; clients
+   * loaded from an old database have no time.
+   */
+  uint32_t time_of_day_ms = 0;
+  bool time_of_day_valid = false;
+
+  /** Ground track in degrees (0..359) when track_valid. */
+  unsigned track_deg = 0;
+  bool track_valid = false;
+
+  /**
+   * Millisecond of day (UTC) of the most recent fix.
+   */
+  std::chrono::milliseconds fix_time{};
+
+  /**
+   * Ground speed in m/s from the most recent fix.
+   */
+  std::optional<double> ground_speed;
+
+  /**
+   * From the #SkyLinesTracking::FixOGNExtension of the most recent
+   * fix, which the client sends to be forwarded to the Open Glider
+   * Network.
+   */
+  std::optional<SkyLinesTracking::ReceivedFix::OGN> ogn;
+
+  /**
+   * Time of day of the fix most recently forwarded to OGN.
+   */
+  std::optional<std::chrono::milliseconds> ogn_forwarded;
+
+  /**
+   * FLARM aircraft type (glider for XCSoar cloud clients).
+   */
+  unsigned aircraft_type = CLOUD_DEFAULT_AIRCRAFT_TYPE;
 
   struct KeyHash {
     constexpr std::size_t operator()(uint64_t key) const {
@@ -120,6 +164,15 @@ struct CloudClient
   void Refresh(SocketAddress _address) noexcept {
     address = _address;
     stamp = std::chrono::steady_clock::now();
+  }
+
+  /**
+   * Keep what the server does not index from a fix.
+   */
+  void UpdateFix(const SkyLinesTracking::ReceivedFix &fix) noexcept {
+    fix_time = fix.time_of_day;
+    ground_speed = fix.ground_speed;
+    ogn = fix.ogn;
   }
 
   void Save(Serialiser &s) const;
@@ -219,14 +272,18 @@ public:
    * Create a new #CloudClient, or refresh the existing one.
    */
   CloudClient &Make(SocketAddress address,
-                    uint64_t key, const GeoPoint &location, int altitude);
+                    uint64_t key, const GeoPoint &location, int altitude,
+                    unsigned track_deg, bool track_valid,
+                    uint32_t time_of_day_ms);
 
   void Refresh(CloudClient &client,
                SocketAddress address);
 
   void Refresh(CloudClient &client,
                SocketAddress address,
-               const GeoPoint &location, int altitude);
+               const GeoPoint &location, int altitude,
+               unsigned track_deg, bool track_valid,
+               uint32_t time_of_day_ms);
 
   void Insert(CloudClient &client);
 
