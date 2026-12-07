@@ -13,10 +13,8 @@
 #include "TopographyLook.hpp"
 #include "OverlayLook.hpp"
 #include "ui/canvas/Icon.hpp"
-#include "ui/canvas/Bitmap.hpp"
 #include "ui/canvas/Pen.hpp"
 #include "ui/canvas/Brush.hpp"
-#include "ui/canvas/Features.hpp"
 #include "Weather/Features.hpp"
 
 #ifdef HAVE_NOAA
@@ -40,11 +38,6 @@ struct MapLook {
 
   OverlayLook overlay;
 
-#ifdef HAVE_HATCHED_BRUSH
-  Bitmap above_terrain_bitmap;
-  Brush above_terrain_brush;
-#endif
-
   MaskedIcon terrain_warning_icon;
 
   Pen compass_pen;
@@ -60,6 +53,12 @@ struct MapLook {
 
   Pen track_line_pen;
 
+  /** Pen and brush for the Turn Back Marker (TBM) */
+  Pen tbm_pen;
+  Brush tbm_brush;
+
+  Pen distance_rings_pen;
+
   Pen contest_pens[3];
 
   MaskedIcon thermal_source_icon;
@@ -69,7 +68,8 @@ struct MapLook {
   MaskedIcon traffic_alarm_icon;
 
   MaskedIcon cruise_mode_icon, climb_mode_icon, final_glide_mode_icon, abort_mode_icon;
-  MaskedIcon waiting_for_fix_icon, no_gps_icon;
+  MaskedIcon waiting_for_fix_icon, no_gps_icon, plane_icon, battery_icon;
+  MaskedIcon simulator_icon, replay_icon;
 
   TopographyLook topography;
 

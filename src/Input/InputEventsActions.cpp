@@ -33,11 +33,16 @@ https://xcsoar.readthedocs.io/en/latest/input_events.html
 #include "Dialogs/Error.hpp"
 #include "Dialogs/Device/Vega/SwitchesDialog.hpp"
 #include "Dialogs/Airspace/Airspace.hpp"
+#ifdef HAVE_HTTP
+#include "Dialogs/Airspace/NOTAMList.hpp"
+#endif
 #include "Dialogs/Task/TaskDialogs.hpp"
 #include "Dialogs/Traffic/TrafficDialogs.hpp"
 #include "Dialogs/Waypoint/WaypointDialogs.hpp"
 #include "Dialogs/Weather/WeatherDialog.hpp"
 #include "Dialogs/Plane/PlaneDialogs.hpp"
+#include "Dialogs/DataManagement/DataManagement.hpp"
+#include "Dialogs/DataManagement/ExportFlightsPanel.hpp"
 #include "Dialogs/ProfileListDialog.hpp"
 #include "Dialogs/dlgAnalysis.hpp"
 #include "Dialogs/FileManager.hpp"
@@ -51,6 +56,7 @@ https://xcsoar.readthedocs.io/en/latest/input_events.html
 #include "Projection/MapWindowProjection.hpp"
 #include "Audio/Sound.hpp"
 #include "UIActions.hpp"
+#include "InfoBoxes/InfoBoxArrange.hpp"
 #include "Interface.hpp"
 #include "ActionInterface.hpp"
 #include "Language/Language.hpp"
@@ -67,9 +73,9 @@ https://xcsoar.readthedocs.io/en/latest/input_events.html
 #include "Formatter/TimeFormatter.hpp"
 #include "Operation/MessageOperationEnvironment.hpp"
 #include "Device/MultipleDevices.hpp"
-#include "Form/DataField/File.hpp"
-#include "Dialogs/FilePicker.hpp"
-#include "net/client/WeGlide/UploadIGCFile.hpp"
+#include "Dialogs/InternalLink.hpp"
+#include "Dialogs/ListPicker.hpp"
+#include "Renderer/TextRowListItemRenderer.hpp"
 #include "Components.hpp"
 #include "BackendComponents.hpp"
 #include "DataComponents.hpp"
@@ -77,7 +83,7 @@ https://xcsoar.readthedocs.io/en/latest/input_events.html
 
 #include <cassert>
 #include <algorithm>
-#include <limits>
+#include <optional>
 
 #ifdef __APPLE__
 #include <TargetConditionals.h>
@@ -85,6 +91,7 @@ https://xcsoar.readthedocs.io/en/latest/input_events.html
 
 #ifdef _WIN32
 #include <processthreadsapi.h> // for CreateProcess()
+#include <windef.h> // for HWND (needed by winbase.h)
 #include <winbase.h> // for INFINITE
 #endif
 
@@ -343,8 +350,9 @@ InputEvents::eventAnalysis([[maybe_unused]] const char *misc)
 // WaypointDetails
 // Displays waypoint details
 //         current: the current active waypoint
-//          select: brings up the waypoint selector, if the user then
-//                  selects a waypoint, then the details dialog is shown.
+//          select: opens waypoint search; details on selection; search stays
+//                  open until Esc or a successful GoTo / task / home / pan in
+//                  details (pan dismisses search so the map is visible).
 //  See the waypoint dialog section of the reference manual
 // for more info.
 void
@@ -373,18 +381,34 @@ InputEvents::eventWaypointDetails(const char *misc)
     allow_navigation = false;
     allow_edit = false;
   } else if (StringIsEqual(misc, "select")) {
-    wp = ShowWaypointListDialog(*data_components->waypoints, basic.location);
+    /* List stays open until Esc or a navigation/task change in details. */
+    ShowWaypointListPersistentDialog(basic.location, true, true);
+    return;
   }
   if (wp)
-    dlgWaypointDetailsShowModal(data_components->waypoints.get(),
-                                std::move(wp),
+    dlgWaypointDetailsShowModal(data_components->waypoints.get(), std::move(wp),
                                 allow_navigation, allow_edit);
+}
+
+// WaypointDetailsPersistent: same list+details flow as "WaypointDetails" select
+// (kept for existing .xci configurations).
+void
+InputEvents::eventWaypointDetailsPersistent(gcc_unused const char *misc)
+{
+  const NMEAInfo &basic = CommonInterface::Basic();
+  ShowWaypointListPersistentDialog(basic.location, true, true);
 }
 
 void
 InputEvents::eventWaypointEditor([[maybe_unused]] const char *misc)
 {
   dlgConfigWaypointsShowModal(*data_components->waypoints);
+}
+
+void
+InputEvents::eventWaypointImage(const char *misc)
+{
+  WaypointDetailsDispatchImageInput(misc);
 }
 
 // StatusMessage
@@ -422,6 +446,80 @@ InputEvents::eventAutoLogger(const char *misc)
     return;
 
   eventLogger(misc);
+}
+
+#ifdef HAVE_TRACKING
+
+/**
+ * Ask the pilot how the flight ended, as the LiveTracker24 trackers
+ * do with their buttons at the end of the track.  Returns the
+ * protocol's status ("prid"); "Everything OK" when the dialog was
+ * cancelled.
+ */
+static unsigned
+ShowLiveTrack24StatusDialog()
+{
+  static constexpr LiveTrack24::TrackEndStatus statuses[] = {
+    LiveTrack24::TrackEndStatus::EVERYTHING_OK,
+    LiveTrack24::TrackEndStatus::NEED_RETRIEVE,
+    LiveTrack24::TrackEndStatus::HELP_NEEDED,
+    LiveTrack24::TrackEndStatus::HELP_MAYBE_BROKEN,
+    LiveTrack24::TrackEndStatus::HELP_SERIOUS_INJURY,
+  };
+
+  static const char *const labels[] = {
+    N_("Everything OK"),
+    N_("Need retrieve"),
+    N_("HELP needed"),
+    N_("HELP needed, maybe something broken"),
+    N_("HELP, SERIOUS INJURY"),
+  };
+
+  class StatusRenderer final : public TextRowListItemRenderer {
+  public:
+    void OnPaintItem(Canvas &canvas, const PixelRect rc,
+                     unsigned i) noexcept override {
+      row_renderer.DrawTextRow(canvas, rc, gettext(labels[i]));
+    }
+  } renderer;
+
+  const int index = ListPicker(_("How did the flight end?"),
+                               std::size(statuses), 0,
+                               renderer.CalculateLayout(UIGlobals::GetDialogLook()),
+                               renderer);
+  if (index < 0)
+    return unsigned(LiveTrack24::TrackEndStatus::EVERYTHING_OK);
+
+  return unsigned(statuses[index]);
+}
+#endif /* HAVE_TRACKING */
+
+/*
+ * LiveTrack24: called by the LANDING event.  Asks the pilot how the
+ * flight ended and stores the answer for the tracking glue to send
+ * with the trackEnd request.  Does nothing when LiveTrack24 tracking
+ * is disabled or the pilot chose not to be asked.
+ */
+void
+InputEvents::eventLiveTrack24Landing([[maybe_unused]] const char *misc)
+{
+#ifdef HAVE_TRACKING
+  if (is_simulator())
+    return;
+
+  const auto &livetrack24 =
+    CommonInterface::GetComputerSettings().tracking.livetrack24;
+  if (!livetrack24.enabled || !livetrack24.ask_status ||
+      livetrack24.username.empty() || livetrack24.password.empty())
+    return;
+
+  const unsigned status = ShowLiveTrack24StatusDialog();
+
+  auto &settings =
+    CommonInterface::SetComputerSettings().tracking.livetrack24;
+  settings.status = LiveTrack24::TrackEndStatus(status);
+  ++settings.status_serial;
+#endif /* HAVE_TRACKING */
 }
 
 // Logger
@@ -515,6 +613,18 @@ InputEvents::eventGestureHelp([[maybe_unused]] const char *misc)
   dlgGestureHelpShowModal();
 }
 
+// NOTAMList
+// Opens the list of loaded NOTAMs
+void
+InputEvents::eventNOTAMList([[maybe_unused]] const char *misc)
+{
+#ifdef HAVE_HTTP
+  ShowNOTAMListDialog(*CommonInterface::main_window);
+#else
+  Message::AddMessage(_("NOTAM list requires HTTP support"));
+#endif
+}
+
 // NearestWaypointDetails
 // Displays the waypoint details dialog
 void
@@ -552,11 +662,7 @@ InputEvents::eventNull([[maybe_unused]] const char *misc)
 void
 InputEvents::eventBeep([[maybe_unused]] const char *misc)
 {
-#ifdef _WIN32
-  MessageBeep(MB_ICONEXCLAMATION);
-#else
   PlayResource("IDR_WAV_CLEAR");
-  #endif
 }
 
 // Setup
@@ -594,8 +700,10 @@ InputEvents::eventSetup(const char *misc)
     dlgPlanesShowModal();
   else if (StringIsEqual(misc, "Profile"))
     ProfileListDialog();
-  else if (StringIsEqual(misc, "Alternates"))
-    dlgAlternatesListShowModal(data_components->waypoints.get());
+  else if (StringIsEqual(misc, "Alternates")) {
+    dlgAlternatesListShowModal(data_components->waypoints.get(),
+                               AlternateInfoBoxSlot::FIRST);
+  }
 
   trigger_redraw();
 }
@@ -672,7 +780,7 @@ InputEvents::eventAddWaypoint(const char *misc)
     if (!location.IsValid())
       return;
 
-    double elevation = std::numeric_limits<double>::quiet_NaN();
+    std::optional<double> elevation;
     if (data_components->terrain != nullptr) {
       const auto h = data_components->terrain->GetTerrainHeight(location);
       if (!h.IsSpecial()) {
@@ -684,7 +792,10 @@ InputEvents::eventAddWaypoint(const char *misc)
     way_points.AddTempPoint(location, elevation, "(goto)");
   } else {
     Waypoint edit_waypoint = way_points.Create(basic.location);
-    edit_waypoint.elevation = calculated.terrain_altitude;
+    if (calculated.terrain_valid) {
+      edit_waypoint.elevation = calculated.terrain_altitude;
+      edit_waypoint.elevation_source = Waypoint::ElevationSource::FILE;
+    }
     if (dlgWaypointEditShowModal(edit_waypoint) == WaypointEditResult::CANCEL ||
         edit_waypoint.name.empty()) {
       trigger_redraw();
@@ -751,9 +862,27 @@ InputEvents::eventQuickMenu([[maybe_unused]] const char *misc)
 }
 
 void
+InputEvents::eventArrangeInfoBoxes([[maybe_unused]] const char *misc)
+{
+  InfoBoxArrange::Begin();
+}
+
+void
 InputEvents::eventFileManager([[maybe_unused]] const char *misc)
 {
   ShowFileManager();
+}
+
+void
+InputEvents::eventDataManagement([[maybe_unused]] const char *misc)
+{
+  ShowDataManagementDialog();
+}
+
+void
+InputEvents::eventExportFlights([[maybe_unused]] const char *misc)
+{
+  ShowExportFlightsDialog();
 }
 
 void
@@ -763,15 +892,7 @@ InputEvents::eventExchangeFrequencies([[maybe_unused]] const char *misc)
 }
 
 void
-InputEvents::eventUploadIGCFile([[maybe_unused]] const char *misc) {
-  FileDataField df;
-  df.ScanMultiplePatterns("*.igc\0");
-  df.SetFileType(FileType::IGC);
-  if (FilePicker("IGC-FilePicker", df)) {
-    auto path = df.GetValue();
-    if (!path.empty())
-      if (WeGlide::UploadIGCFile(path)) {
-        // success!
-      }
-  }
+InputEvents::eventUploadIGCFile([[maybe_unused]] const char *misc)
+{
+  ShowUploadFlightList();
 }

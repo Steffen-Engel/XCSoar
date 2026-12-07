@@ -6,6 +6,10 @@
 #include "util/CharUtil.hxx"
 #include "util/StringAPI.hxx"
 
+#if defined(USE_CONSOLE) || defined(USE_WAYLAND) || defined(KOBO)
+#include "ui/event/poll/linux/Translate.hpp"
+#endif
+
 struct string_to_key {
   const char *name;
   unsigned key;
@@ -50,18 +54,6 @@ static constexpr struct string_to_key string_to_key[] = {
   { "VOLUME_DOWN", KEY_VOLUME_DOWN },  
 #endif
 
-#ifdef USE_WINUSER
-  /* These Keys are used for the Triadis-RemoteStick, as well as for
-     expanded Keyboard-Events */
-  { "F13", KEY_F13 },
-  { "F14", KEY_F14 },
-  { "F15", KEY_F15 },
-  { "F16", KEY_F16 },
-  { "F17", KEY_F17 },
-  { "F18", KEY_F18 },
-  { "F19", KEY_F19 },
-  { "F20", KEY_F20 },
-#endif
   { "LEFT", KEY_LEFT },
   { "RIGHT", KEY_RIGHT },
   { "UP", KEY_UP },
@@ -80,10 +72,15 @@ ParseKeyCode(const char *data)
     if (StringIsEqual(data, p->name))
       return p->key;
 
-  if (StringLength(data) == 1)
+  if (StringLength(data) == 1) {
+#if defined(USE_CONSOLE) || defined(USE_WAYLAND) || defined(KOBO)
+    if (data[0] == ';')
+      return TranslateBindingKeyCode(KEY_SEMICOLON);
+    if (data[0] == '\'')
+      return TranslateBindingKeyCode(KEY_APOSTROPHE);
+#endif
     return ToUpperASCII(data[0]);
+  }
 
-  else
-    return 0;
-
+  return 0;
 }

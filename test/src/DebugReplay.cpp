@@ -8,9 +8,10 @@
 #include "system/PathName.hpp"
 #include "Computer/Settings.hpp"
 #include "util/StringCompare.hxx"
+#include "FlyablePolar.hpp"
 
 DebugReplay::DebugReplay()
-  :glide_polar(1)
+  :glide_polar(FlyablePolar(1))
 {
   raw_basic.Reset();
   computed_basic.Reset();
@@ -28,6 +29,14 @@ DebugReplay::~DebugReplay()
 }
 
 void
+DebugReplay::SetGlidePolar(GlidePolar polar) noexcept
+{
+  glide_polar = polar;
+  flying_computer.Reset();
+  calculated.flight.Reset();
+}
+
+void
 DebugReplay::Compute()
 {
   computed_basic.Reset();
@@ -38,7 +47,8 @@ DebugReplay::Compute()
   features.nav_baro_altitude_enabled = true;
   computer.Fill(computed_basic, qnh, features);
 
-  computer.Compute(computed_basic, last_basic, last_basic, calculated);
+  computer.Compute(computed_basic, last_basic, last_basic, calculated,
+                   ComputerSettings{.polar = {.glide_polar_task = glide_polar}});
   flying_computer.Compute(glide_polar.GetVTakeoff(),
                           computed_basic, calculated,
                           calculated.flight);

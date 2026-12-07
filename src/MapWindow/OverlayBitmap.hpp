@@ -40,7 +40,7 @@ class MapOverlayBitmap final : public MapOverlay {
 
 public:
   /**
-   * Load a GeoTIFF file.
+  * Load a georeferenced image file.
    *
    * Throws on error.
    */

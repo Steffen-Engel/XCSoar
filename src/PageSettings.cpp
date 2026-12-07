@@ -2,38 +2,25 @@
 // Copyright The XCSoar Project
 
 #include "PageSettings.hpp"
+#include "PageOverlayTitle.hpp"
 #include "InfoBoxes/InfoBoxSettings.hpp"
 #include "Language/Language.hpp"
+#include "util/StringAPI.hxx"
 #include "util/StringBuilder.hxx"
+#include "util/UTF8.hpp"
 
 #include <algorithm>
+#include <cassert>
 
-const char *
-PageLayout::MakeTitle(const InfoBoxSettings &info_box_settings,
-                      std::span<char> buffer,
-                      const bool concise) const noexcept
+void
+PageLayout::FormatInfoTitle(std::span<char> buffer,
+                            const InfoBoxSettings &info_box_settings,
+                            bool concise) const noexcept
 {
-  if (!valid)
-    return "---";
+  if (buffer.empty())
+    return;
 
-  switch (main) {
-  case PageLayout::Main::MAP:
-  case PageLayout::Main::MAP_NORTH_UP:
-    break;
-
-  case PageLayout::Main::FLARM_RADAR:
-    return _("FLARM radar");
-
-  case PageLayout::Main::THERMAL_ASSISTANT:
-    return _("Thermal assistant");
-
-  case PageLayout::Main::HORIZON:
-    return _("Horizon");
-
-  case PageLayout::Main::MAX:
-    gcc_unreachable();
-  }
-
+  buffer.front() = '\0';
   BasicStringBuilder<char> builder{buffer};
 
   try {
@@ -44,22 +31,70 @@ PageLayout::MakeTitle(const InfoBoxSettings &info_box_settings,
           infobox_config.panel < InfoBoxSettings::MAX_PANELS) {
         builder.Append(' ');
         builder.Append(gettext(info_box_settings.panels[infobox_config.panel].name));
+      } else if (concise) {
+        builder.Append(' ');
+        builder.Append(C_("Status", "Auto"));
+      } else {
+        builder.Append(" (");
+        builder.Append(C_("Status", "Auto"));
+        builder.Append(')');
       }
-      else {
-        if (concise) {
-          builder.Append(' ');
-          builder.Append(_("Auto"));
-        } else {
-          builder.Append(" (");
-          builder.Append(_("Auto"));
-          builder.Append(')');
-        }
-      }
+    } else if (concise) {
+      builder.Append(_("Info Hide"));
     } else {
-      if (concise)
-        builder.Append(_("Info Hide"));
-      else
-        builder.Append(_("Map (Full screen)"));
+      builder.Append(_("Map (Full screen)"));
+    }
+  } catch (BasicStringBuilder<char>::Overflow) {
+    CropIncompleteUTF8(buffer.data());
+  }
+}
+
+const char *
+PageLayout::MakeTitle(const InfoBoxSettings &info_box_settings,
+                      std::span<char> buffer,
+                      const RaspStore *rasp,
+                      const bool concise) const noexcept
+{
+  if (!valid)
+    return "---";
+
+  switch (main) {
+  case PageLayout::Main::MAP:
+  case PageLayout::Main::MAP_NORTH_UP:
+  case PageLayout::Main::EDL_MAP:
+    break;
+
+  case PageLayout::Main::FLARM_RADAR:
+    return _("FLARM Radar");
+
+  case PageLayout::Main::THERMAL_ASSISTANT:
+    return _("Thermal Assistant");
+
+  case PageLayout::Main::HORIZON:
+    return _("Horizon");
+
+  case PageLayout::Main::MAX:
+    gcc_unreachable();
+  }
+
+  assert(!buffer.empty());
+  /* Write the InfoBox title straight into the caller's buffer.  A
+     later piece that does not fit is skipped, so a short page-list
+     row keeps "Map and InfoBoxes" instead of going blank. */
+  FormatInfoTitle(buffer, info_box_settings, concise);
+
+  BasicStringBuilder<char> builder{buffer};
+  builder.Extend(StringLength(buffer.data()));
+
+  try {
+    char label[128];
+    if (FormatOverlayLabel({label, std::size(label)}, *this, rasp)) {
+      const char *sep = overlay == PageLayout::Overlay::SKYSIGHT
+        ? " | " : ", ";
+      if (builder.CanAppend(StringLength(sep) + StringLength(label))) {
+        builder.Append(sep);
+        builder.Append(label);
+      }
     }
 
     switch (bottom) {
@@ -68,14 +103,17 @@ PageLayout::MakeTitle(const InfoBoxSettings &info_box_settings,
       break;
 
     case Bottom::CROSS_SECTION:
-      // TODO: better text and translate
       builder.Append(", XS");
+      break;
+
+    case Bottom::WEATHER_CONTROLS:
       break;
 
     case Bottom::MAX:
       gcc_unreachable();
     }
   } catch (BasicStringBuilder<char>::Overflow) {
+    CropIncompleteUTF8(buffer.data());
   }
 
   return buffer.data();

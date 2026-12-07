@@ -115,6 +115,8 @@ LibInputHandler::Open() noexcept
       || fd.IsDefined())
     return false;
 
+  keyboard.Initialise();
+
   if (nullptr == udev_context) {
     udev_context = new UdevContext(UdevContext::NewRef());
     if ((nullptr == udev_context) || (nullptr == udev_context->Get())) {
@@ -167,6 +169,7 @@ LibInputHandler::Open() noexcept
 void
 LibInputHandler::Close() noexcept
 {
+  keyboard_states.clear();
   fd.ReleaseFileDescriptor();
 
   if (nullptr != li)
@@ -185,8 +188,13 @@ int
 LibInputHandler::OpenDevice(const char *path, int flags) noexcept
 {
   int fd = open(path, flags);
-  if (fd < 0)
-    return -errno;
+  if (fd < 0) {
+    const int e = errno;
+    LogFormat("libinput: failed to open %s: %s",
+              path != nullptr ? path : "?", strerror(e));
+    need_rescan = true;
+    return -e;
+  }
 
   return fd;
 }
@@ -200,6 +208,7 @@ LibInputHandler::CloseDevice(int fd) noexcept
 void
 LibInputHandler::Suspend() noexcept
 {
+  keyboard_states.clear();
   if (li != nullptr)
     libinput_suspend(li);
 }
@@ -242,10 +251,18 @@ LibInputHandler::HandleEvent(struct libinput_event *li_event) noexcept
           --n_touch_screens;
       }
       if (is_keyboard) {
-        if (is_added)
+        if (is_added) {
           ++n_keyboards;
-        else if (n_keyboards > 0)
-          --n_keyboards;
+          try {
+            keyboard_states.try_emplace(event_device, keyboard);
+          } catch (...) {
+            LogError(std::current_exception(), "Creating keyboard state");
+          }
+        } else {
+          if (n_keyboards > 0)
+            --n_keyboards;
+          keyboard_states.erase(event_device);
+        }
       }
     }
     break;
@@ -262,11 +279,17 @@ LibInputHandler::HandleEvent(struct libinput_event *li_event) noexcept
       libinput_key_state key_state =
         libinput_event_keyboard_get_key_state(kb_li_event);
 
-      const auto [translated_key_code, is_char] = TranslateKeyCode(key_code);
-      Event e(key_state == LIBINPUT_KEY_STATE_PRESSED
-                  ? Event::KEY_DOWN : Event::KEY_UP,
-              translated_key_code);
-      e.is_char = is_char;
+      const bool down = key_state == LIBINPUT_KEY_STATE_PRESSED;
+      Event e(down ? Event::KEY_DOWN : Event::KEY_UP,
+              TranslateBindingKeyCode(key_code));
+      const auto i = keyboard_states.find(libinput_event_get_device(li_event));
+      if (i != keyboard_states.end()) {
+        i->second.CopyLocksFrom(keyboard);
+        i->second.Update(key_code, down);
+        keyboard.CopyLocksFrom(i->second);
+        if (down)
+          e.ch = i->second.GetCharacter(key_code);
+      }
       queue.Push(e);
     }
     break;
@@ -361,18 +384,49 @@ LibInputHandler::HandleEvent(struct libinput_event *li_event) noexcept
 }
 
 inline void
-LibInputHandler::HandlePendingEvents() noexcept
+LibInputHandler::DrainEvents() noexcept
 {
-  if (li == nullptr)
-    return;
-
-  libinput_dispatch(li);
   for (libinput_event *li_event = libinput_get_event(li);
        nullptr != li_event;
        li_event = libinput_get_event(li)) {
     HandleEvent(li_event);
     libinput_event_destroy(li_event);
   }
+}
+
+inline void
+LibInputHandler::RescanDevices() noexcept
+{
+  /* libinput ignores devices that fail to open until
+     libinput_resume().  Resume is a no-op while the udev monitor is
+     already running, so bounce suspend/resume to re-enumerate
+     without destroying the context.  Do not call this from
+     OpenDevice(); that runs inside libinput_resume(). */
+  need_rescan = false;
+  LogFormat("libinput: re-scanning input devices");
+  libinput_suspend(li);
+  if (libinput_resume(li) != 0)
+    LogFormat("libinput: resume after re-scan failed");
+
+  libinput_dispatch(li);
+  DrainEvents();
+
+  /* Ignore remove/open-failure flags from the bounce itself so we
+     do not loop.  A later udev event can set need_rescan again. */
+  need_rescan = false;
+}
+
+inline void
+LibInputHandler::HandlePendingEvents() noexcept
+{
+  if (li == nullptr)
+    return;
+
+  libinput_dispatch(li);
+  DrainEvents();
+
+  if (need_rescan)
+    RescanDevices();
 }
 
 void

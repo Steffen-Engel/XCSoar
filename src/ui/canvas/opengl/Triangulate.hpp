@@ -68,3 +68,14 @@ LineToTriangles(const BulkPixelPoint *points, unsigned num_points,
                 AllocatedArray<BulkPixelPoint> &strip,
                 unsigned line_width,
                 bool loop=false, bool tcap=false) noexcept;
+
+/**
+ * True when a closed outline is drawn with GL_LINE_LOOP.
+ * Every platform does this only for a pen one pixel wide.  A wider
+ * outline is a triangle strip: OpenGL ES only requires a 1px line,
+ * and a wider line loop drew spurious lines from the corner on
+ * Samsung devices (#1514).
+ */
+[[gnu::const]]
+bool
+UseOpenGLLineLoopOutline(unsigned pen_width) noexcept;
